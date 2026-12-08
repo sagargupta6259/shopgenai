@@ -1,0 +1,99 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { TenantRole } from '@prisma/client';
+import { Request } from 'express';
+import { CurrentUser, RequestUser, Roles } from '../auth/auth.types';
+import { JwtAuthGuard, RolesGuard } from '../auth/guards';
+import { BillingService } from './billing.service';
+
+@Controller()
+export class BillingController {
+  constructor(private readonly billingService: BillingService) {}
+
+  @Get('billing/plan')
+  getPlan() {
+    return this.billingService.getPlan();
+  }
+
+  @Get('billing/subscription')
+  @UseGuards(JwtAuthGuard)
+  getSubscription(@CurrentUser() user: RequestUser) {
+    return this.billingService.getSubscriptionStatus(user);
+  }
+
+  @Post('billing/subscribe')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  subscribe(
+    @CurrentUser() user: RequestUser,
+    @Body('consentGiven') consentGiven: boolean,
+  ) {
+    return this.billingService.createDynamicUpiOrder(user, Boolean(consentGiven));
+  }
+
+  @Post('billing/dynamic-upi/order')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  createDynamicUpiOrder(
+    @CurrentUser() user: RequestUser,
+    @Body('consentGiven') consentGiven: boolean,
+  ) {
+    return this.billingService.createDynamicUpiOrder(user, Boolean(consentGiven));
+  }
+
+  @Get('billing/dynamic-upi/order/:orderId/status')
+  @UseGuards(JwtAuthGuard)
+  checkDynamicUpiOrderStatus(
+    @CurrentUser() user: RequestUser,
+    @Param('orderId') orderId: string,
+  ) {
+    return this.billingService.checkDynamicUpiOrderStatus(user, orderId);
+  }
+
+  @Post('billing/verify-payment')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  @HttpCode(200)
+  verifyPayment(
+    @CurrentUser() user: RequestUser,
+    @Body()
+    body: {
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    },
+  ) {
+    return this.billingService.verifyRazorpayPayment(user, body);
+  }
+
+  @Post('billing/cancel')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  @HttpCode(200)
+  cancelSubscription(
+    @CurrentUser() user: RequestUser,
+    @Body('reason') reason?: string,
+  ) {
+    return this.billingService.cancelSubscription(user, reason);
+  }
+
+  @Post('webhooks/razorpay')
+  @HttpCode(200)
+  razorpayWebhook(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Headers('x-razorpay-signature') signature?: string,
+    @Headers('x-razorpay-event-id') eventId?: string,
+  ) {
+    const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body);
+    return this.billingService.handleRazorpayWebhook(rawBody, signature, eventId);
+  }
+}
