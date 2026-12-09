@@ -1,10 +1,16 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AlertTriangle, Camera, CheckCircle2, Eye, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
-import { BarcodeScannerModal, type ScanCaptureMeta } from './BarcodeScannerModal';
+import type { ScanCaptureMeta } from './BarcodeScannerModal';
+
+const BarcodeScannerModal = dynamic(
+  () => import('./BarcodeScannerModal').then((m) => m.BarcodeScannerModal),
+  { ssr: false },
+);
 
 interface BarcodeFieldInputProps {
   value: string;
@@ -161,13 +167,15 @@ export function BarcodeFieldInput({
         </div>
       )}
 
-      <BarcodeScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        mode="single"
-        title={L('Scan Product Barcode', 'प्रोडक्ट बारकोड स्कैन करें')}
-        onScan={handleScanned}
-      />
+      {scannerOpen && (
+        <BarcodeScannerModal
+          open={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          mode="single"
+          title={L('Scan Product Barcode', 'प्रोडक्ट बारकोड स्कैन करें')}
+          onScan={handleScanned}
+        />
+      )}
     </div>
   );
 }

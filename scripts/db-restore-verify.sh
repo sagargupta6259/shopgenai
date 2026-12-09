@@ -23,13 +23,21 @@ if [[ -f "${DUMP_FILE}.sha256" ]]; then
   (cd "$(dirname "$DUMP_FILE")" && shasum -a 256 -c "$(basename "$DUMP_FILE").sha256")
 fi
 
-if [[ -z "${DATABASE_URL:-}" && -f "$ROOT_DIR/apps/api/.env" ]]; then
-  RAW_URL="$(grep -E '^DATABASE_URL=' "$ROOT_DIR/apps/api/.env" | head -n 1 | cut -d '=' -f 2-)"
-  RAW_URL="${RAW_URL#\"}"
-  RAW_URL="${RAW_URL%\"}"
-  RAW_URL="${RAW_URL#\'}"
-  RAW_URL="${RAW_URL%\'}"
-  export DATABASE_URL="$RAW_URL"
+if [[ -z "${DATABASE_URL:-}" ]]; then
+  ENV_SOURCE=""
+  if [[ -f "$ROOT_DIR/apps/api/.env.migrate.local" ]]; then
+    ENV_SOURCE="$ROOT_DIR/apps/api/.env.migrate.local"
+  elif [[ -f "$ROOT_DIR/apps/api/.env" ]]; then
+    ENV_SOURCE="$ROOT_DIR/apps/api/.env"
+  fi
+  if [[ -n "$ENV_SOURCE" ]]; then
+    RAW_URL="$(grep -E '^DATABASE_URL=' "$ENV_SOURCE" | head -n 1 | cut -d '=' -f 2-)"
+    RAW_URL="${RAW_URL#\"}"
+    RAW_URL="${RAW_URL%\"}"
+    RAW_URL="${RAW_URL#\'}"
+    RAW_URL="${RAW_URL%\'}"
+    export DATABASE_URL="$RAW_URL"
+  fi
 fi
 
 if [[ -z "${DATABASE_URL:-}" ]]; then

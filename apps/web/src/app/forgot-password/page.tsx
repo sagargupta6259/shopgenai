@@ -10,7 +10,7 @@ export default function ForgotPasswordPage() {
   const { lang, setLang } = useI18n();
   const hi = lang === 'hi';
   const [email, setEmail] = useState('');
-  const [result, setResult] = useState<{ msg: string; resetToken?: string } | null>(null);
+  const [result, setResult] = useState<{ msg: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -23,7 +23,7 @@ export default function ForgotPasswordPage() {
         method: 'POST',
         body: JSON.stringify({ email }),
       });
-      setResult({ msg: res.message, resetToken: res.resetToken });
+      setResult({ msg: res.message });
     } catch (err: any) {
       setError(err?.message || (hi ? 'रीसेट अनुरोध विफल रहा' : 'Could not request password reset'));
     } finally {
@@ -57,16 +57,11 @@ export default function ForgotPasswordPage() {
         {result && (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-slate-800 space-y-2">
             <p>{result.msg}</p>
-            {result.resetToken && (
-              <div className="text-xs break-all bg-white p-2 rounded border border-emerald-100">
-                Test-mode Reset Token: <strong>{result.resetToken}</strong>
-              </div>
-            )}
             <Link
-              href={result.resetToken ? `/reset-password?token=${encodeURIComponent(result.resetToken)}` : '/reset-password'}
+              href={`/reset-password?email=${encodeURIComponent(email)}`}
               className="inline-flex items-center min-h-[36px] text-xs font-semibold text-emerald-700 underline"
             >
-              {hi ? 'नया पासवर्ड सेट करें →' : 'Proceed to Reset Password →'}
+              {hi ? 'OTP या रीसेट लिंक से नया पासवर्ड सेट करें →' : 'Proceed with Reset OTP or Token →'}
             </Link>
           </div>
         )}

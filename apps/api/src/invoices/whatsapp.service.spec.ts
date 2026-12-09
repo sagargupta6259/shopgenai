@@ -47,24 +47,24 @@ describe('WhatsappService Unit Tests', () => {
     expect(service.normalizePhone('123')).toBeNull();
   });
 
-  it('verifies GET webhook challenge and rejects mismatches or missing tokens', () => {
+  it('verifies GET webhook challenge and rejects mismatches or missing tokens', async () => {
     delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-    expect(() =>
+    await expect(
       service.verifyWebhookChallenge('subscribe', 'tok', '12345'),
-    ).toThrow(ServiceUnavailableException);
+    ).rejects.toThrow(ServiceUnavailableException);
 
     process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = 'shopgen_verify_secret_99';
-    expect(
+    await expect(
       service.verifyWebhookChallenge(
         'subscribe',
         'shopgen_verify_secret_99',
         'challenge_987',
       ),
-    ).toBe('challenge_987');
+    ).resolves.toBe('challenge_987');
 
-    expect(() =>
+    await expect(
       service.verifyWebhookChallenge('subscribe', 'wrong_token', 'challenge_987'),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('validates X-Hub-Signature-256 HMAC signatures cleanly', () => {

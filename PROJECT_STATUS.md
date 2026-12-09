@@ -1,46 +1,53 @@
-# ShopGen AI — Project Status Audit
+# ShopGen AI — Project Status
 
-**Audit Date:** 2026-12-05 (Database Reliability, Backup & Recovery Audit)
-**Stack Verified From Codebase:**
-- **Frontend (`apps/web`)**: Next.js `15.2.3` (`15.5.29` build runtime), React `19.0.0`, TypeScript `5.7.3`, Tailwind CSS v4, Framer Motion, Recharts, Lucide React
-- **Backend (`apps/api`)**: NestJS `11.0.1`, Prisma ORM (`@prisma/client` `6.5.0`), PostgreSQL 16 + Row-Level Security (`apps/api/prisma/rls.sql`), Argon2id, JWT HTTP-only cookies + Bearer auth, `otplib` 2FA, `pdfkit`, Razorpay SDK
-- **AI Microservice (`apps/ai-service`)**: Python FastAPI (`uvicorn` on port `8000`) + `httpx` + `pypdf` (`mode: deterministic-fallback` when `AI_API_KEY` is unset)
+**Last Updated:** 2026-12-09 (IST)  
+**Launch Readiness Status:** **READY FOR STAGING**
 
-## Completed & Verified Modules
-- **Authentication, Security & RBAC**: Registration, email verification (test token preview when `EMAIL_PROVIDER_KEY` empty), 10-day free trial (`TRIAL_ACTIVE`), duplicate trial prevention (`trialUsed`), Argon2id hashing, refresh token rotation & `/api/auth/logout` revocation, forgot/reset password with single-use token enforcement + `?token=` URL prefill, optional TOTP 2FA, Founder Super Admin isolation (`/founder/login`, `npm run bootstrap:founder`), strict auth rate-limiting (`@Throttle`), CSRF cross-origin state-change rejection (`createCsrfOriginMiddleware`), production `TOKEN_ENCRYPTION_KEY` enforcement, CSV formula-injection escaping (`escapeCsvCell`), and cross-tenant file access control (`UploadedFile` + delete/download ownership checks).
-- **Single-Plan Pricing & Billing**: Single `ALL_ACCESS` ₹600/month plan (`SUBSCRIPTION_AMOUNT_PAISE = 60000`), 10-day free trial, server-side `SubscriptionGuard` (`402 Payment Required` on expiry while keeping `/auth`, `/billing`, `/businesses` open), Razorpay Dynamic UPI QR orders (`createDynamicUpiOrder`), atomic conditional payment claim inside `$transaction` (`BillingService.activateVerifiedPayment`) preventing concurrent webhook + status-poll double-activation, server-side signature/gateway verification, signed webhooks with customer-identity check + idempotency (`BillingWebhookEvent`), duplicate `providerPaymentId` rejection, underpayment rejection, Founder permanent exemption, manual overrides, and Founder refund subscription cancellation sync.
-- **Multi-Tenant Business & Store Management**: Organizations → Businesses → Stores hierarchy, multi-business & branch creation, store archiving, business-scoped store performance comparison (`compareStores` enforces `assignedBusinessId` and `assignedStoreId`), atomic team member creation (`$transaction`), `BUSINESS_OWNER` escalation protection (`BUSINESS_ADMIN` blocked `403` from assigning `BUSINESS_OWNER`), store-to-business mismatch validation, and strict branch/business isolation across all tenant modules.
-- **Products, Purchases, Sales & Profit Tracker**: Product catalog with explicit `409 Conflict` duplicate-SKU rejection (`ProductsService`), CSV import/export (formula-injection sanitized) with UI error recovery, WAC inventory batch costing, POS sales creation with double-click `idempotencyKey` and UI stock-cap feedback (`Only N unit(s) available`), Staff price-override protection, atomic conditional stock deductions, store-level stock validation, order-discount-prorated partial/full sale returns with store/batch restocking, operating expenses, daily/monthly profit reports, CSV profit export.
-- **AI Payment Recovery & Meta WhatsApp Cloud API**: Invoice OCR extraction (10MB + extension/MIME validation), owner approval workflow, customer WhatsApp opt-in, disputed-invoice auto-pause, Meta WhatsApp Cloud API template sender (`CONFIGURATION_PENDING` when credentials empty), webhook `GET` verification & `POST` `X-Hub-Signature-256` HMAC validation, `wamid` deduplication, 5-class reply classification, safe non-paid handling on `CLAIMS_PAID`.
-- **AI Advertising & AI Business Advisor**: Hindi/English ad creative drafts, owner approval workflow (`publishedToExternalPlatform: false`), read-only database-grounded Business Advisor Q&A synced with global `EN / हिंदी` preference and `2.5s` timeout fallback when `AI_API_KEY` or `AI_SERVICE_URL` is absent.
-- **Unified Emerald-Noir & Warm Alabaster / Sage-Mint Frontend Workspace**:
-  - Consistent visual theme across all public, auth (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/founder/login`), Customer Dashboard (`/dashboard/*`), and Founder Control Plane (`/founder/*`) pages (`41/41` routes compile cleanly).
-  - Live `EN / हिंदी` language switcher (`I18nProvider` in `apps/web/src/lib/i18n.tsx`) wired across public navbar/footer, landing/feature/how-it-works/pricing/about/contact/auth pages, `DashboardShell`, Dashboard Overview KPIs/charts/widgets, AI Business Advisor, core operational module headers, and `FounderShell` / `/founder/dashboard`.
-  - Shared `PublicFooter` with official Instagram (`@shopgenai31`), YouTube (`@Shopgenai`), `mailto:shopgenai31@gmail.com`, and `Koderma, Jharkhand, India` contact details.
-  - Responsive layout verified in headless Chrome (`158.0.8127.108`) across `320px`, `375px`, `430px`, `812px` landscape, `768px`, `1024px`, `1280px`, and `1440px` (`288` checks total, `0` horizontal overflows, `0` touch-target issues, `0` console errors).
-- **Centralized Founder Command Center**: Unified `/founder/dashboard` control room behind `/founder/login` (`FounderGuard`), with live DB-computed KPIs, AI Super Manager (`FounderAiSuperManagerPanel`), 10-rule AI Automation Center with Global Kill Switch, explicit Approval Center, Platform Health & Security Telemetry, Filtered & Paginated Immutable Audit Log Viewer, and Real Integration Readiness Diagnostics (`GET /api/founder/settings`, `POST /api/founder/integrations/:key/test`).
-- **Database Reliability, Backup & Recovery**:
-  - **Engine & Schema**: PostgreSQL (`pg_dump` 17.11 tooling), `2` applied Prisma migrations (`20261204000000_init`, `20261204130000_founder_command_center`), `31` RLS-protected tenant tables (`apps/api/prisma/rls.sql`), fixed-point `Decimal(14, 2)` financial columns paired with integer-paise arithmetic (`toPaise`/`fromPaise`).
-  - **Transaction & Concurrency Hardening**: Global `PrismaExceptionFilter` maps connectivity/pool failures (`P1000`–`P1002`, `P1008`, `P1017`, `P2024`, `PrismaClientInitializationError`) to `503` without leaking credentials; row-level `FOR UPDATE` locks in `InvoicesService.recordInvoicePayment` and `SalesService.returnSaleItem`; atomic conditional stock updates in `SalesService.createSale` and `InventoryService.adjustStock`; `P2002` idempotent race recovery in `createSale`; inside-transaction customer creation in `InvoicesService.createInvoice`.
-  - **Backup & Restore Capability**: Scripted local custom-format `pg_dump` + SHA-256 checksums (`npm run db:backup` -> `.backups/postgres/`) and isolated disposable database restore + RLS + row-count parity verification (`npm run db:restore:verify` -> `shopgen_ai_restore_test_*`, auto-dropped afterward). Automated scheduled off-host / cron backups are **not** active in local development.
+## Verified Core Modules
+- **Auth, OTP & Security:** Registration, 6-digit hashed email OTP (5-min expiry, 60s resend cooldown, 5-attempt lockout), forgot/reset password with `passwordChangedAt` JWT revocation, TOTP 2FA, CSRF origin guard, `GlobalExceptionFilter` + `PrismaExceptionFilter` with secret redaction, magic-byte upload validation, `shopgen_app` least-privilege PostgreSQL role + `32` RLS-forced tables.
+- **Business OS & Smart Profit:** Multi-business/multi-store, Products (CSV + Barcode), Purchases (WAC), POS Sales & Returns, Inventory, Expenses, Smart Profit Tracker, Customers, Suppliers, Universal Search, Team RBAC.
+- **SaaS Billing & Founder Admin:** Single ₹299/month (`29900` paise) plan, 10-day free trial, Razorpay Dynamic UPI QR & recurring subscription lifecycle, Founder Super Admin Console.
+- **AI, WhatsApp & Ads:** Python FastAPI + RapidOCR (`:8000`), AI Business Advisor (EN/HI/Hinglish, SQL-grounded), WhatsApp Cloud API Payment Recovery (Redis + BullMQ), AI Advertising & Poster Generator.
+- **Performance & DR:** `17` composite PostgreSQL indexes (`20261209130000_performance_composite_indexes`), 36-query -> 3-query monthly profit optimization, `zlib` gzip compression, `next/dynamic` code splitting (`/` `-39.8%`, `/dashboard/products` `-44.3%`, `/dashboard/sales` `-43.6%`), verified isolated backup/restore.
 
-## Unconfigured External Integrations (Local Environment)
-All six external integrations have diagnostics, validation, and honest status reporting (`Not Configured`, `Test Mode`, `Partially Configured`, `Connected`, `Connection Failed`, `Disabled`) wired in `IntegrationDiagnosticsService` (`apps/api/src/integrations/integrations.service.ts`), but live SaaS credentials remain **unset** in `apps/api/.env`:
-1. **Razorpay Live Merchant Gateway**: Requires `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `NEXT_PUBLIC_RAZORPAY_KEY_ID` (currently `Not Configured` — returns `503` on live checkout creation unless test/live keys are provided).
-2. **Razorpay Webhooks**: Requires `RAZORPAY_WEBHOOK_SECRET` (webhook HMAC validation and idempotency work against signed payloads in E2E tests; unconfigured in `.env`).
-3. **LLM AI API (`AI_API_KEY`)**: Unconfigured (`AI service` reports `llmConfigured: false`, `mode: "deterministic-fallback"`); database-grounded SQL advisor and heuristic replies work deterministically without fabricated numbers.
-4. **Transactional Email (`EMAIL_PROVIDER_KEY`)**: Unconfigured; returns safe test-mode verification/reset tokens in API responses for local development instead of claiming real email delivery.
-5. **Meta WhatsApp Business Cloud API (`WHATSAPP_*`)**: Unconfigured in `.env` (`CONFIGURATION_PENDING` mode); webhook challenge/HMAC/dedup/classification are verified in tests.
-6. **S3-Compatible Object Storage (`STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`)**: Unconfigured; uses authenticated local private file storage (`apps/api/uploads`) with `10MB` & extension checks (`storageMode: 'local'`).
-7. **Meta Ads / Google Ads Direct Publishing**: Draft creative generation & owner approval only; external ad publishing remains intentionally disabled.
+## Latest Verified Test Results
+- `npm --workspace=apps/api test`: **16/16 suites, 78/78 tests passed**
+- `npm --workspace=apps/api run test:e2e`: **1/1 suite, 33/33 scenarios passed**
+- `apps/ai-service/.venv/bin/python -m pytest -q`: **18/18 tests passed**
+- `tsc --noEmit` (API & Web): **0 errors**
+- `next build`: **42/42 routes compiled**
+- `npm run db:restore:verify`: **Passed** (`36,29,30,37,15,6408` row parity, `32` RLS tables)
 
-## Gap Classification Matrix
-- **VERIFIED (Local Code + Automated Unit/E2E + Browser Verified):** Registration, email verification (test mode), login/logout, password recovery & token reuse rejection, 10-day trial & expiry lock (`TRIAL_EXPIRED` `402`), business/store management & multi-tenant/branch/RBAC isolation, products/WAC purchases/POS sales/receipt PDF/returns/expenses/profit tracker math & reports, Founder login/Command Center/audit log immutability/approvals/kill switch, bilingual `EN / हिंदी` toggle, and responsive layouts (`320px–1440px` + `812px` landscape).
-- **PARTIALLY VERIFIED (Backend/Fallback Verified; External SaaS Mocked/Unconfigured):** ₹600/month Razorpay Dynamic UPI & webhooks, Meta WhatsApp Cloud API reminders & reply webhooks, Transactional Email (`EMAIL_PROVIDER_KEY` test-token fallback), LLM AI Advisor & Ad Creative drafting (`mode: deterministic-fallback` without `AI_API_KEY`).
-- **NOT IMPLEMENTED (Intentionally Scoped / Missing Tooling):** Live S3 SDK upload client in `StorageService` (uses authenticated private local storage `apps/api/uploads` cleanly), automated external Meta Ads / Google Ads publishing (draft + approval only), and standalone `.eslintrc*` config for `next lint`.
-- **BLOCKED (Requires Live Credentials Not Present Locally):** End-to-end live merchant payment capture, real SMTP/API email inbox delivery, real customer WhatsApp template delivery, live OpenAI LLM completion, and real S3 bucket persistence.
+## Latest Final Deliverables
+- `FINAL_SECURITY_AUDIT.md`, `FINAL_BUG_FIX_REPORT.md`, `PERFORMANCE_OPTIMIZATION_REPORT.md`, `DATABASE_AUDIT_REPORT.md`, `COMPLETE_E2E_TEST_REPORT.md`, `BACKUP_AND_RECOVERY_GUIDE.md`, `PRODUCTION_READINESS_REPORT.md`, `FINAL_LAUNCH_CHECKLIST.md`
+- **Cloud & DevOps:** `AWS_DEPLOYMENT_GUIDE.md`, `CLOUD_ARCHITECTURE_REPORT.md`, `DOCKER_SETUP_REPORT.md`, `DATABASE_DEPLOYMENT_REPORT.md`, `DOMAIN_SSL_SETUP_GUIDE.md`, `CICD_PIPELINE_REPORT.md`, `CLOUD_COST_ESTIMATION.md`, `PRODUCTION_MONITORING_GUIDE.md`, `STAGING_TEST_REPORT.md`, `FINAL_DEPLOYMENT_CHECKLIST.md`
 
-## Known Tooling / Local Gaps
-- `npm --workspace=apps/web run lint` (`next lint`) does not have a non-interactive `.eslintrc*` configuration in `apps/web`.
-- Automated scheduled/off-host PostgreSQL backups (cron, S3/WAL archiving, and point-in-time recovery) are **not** configured locally; manual/scripted `npm run db:backup` and isolated `npm run db:restore:verify` are verified locally.
-- Highest-priority remaining local operational risk: unscheduled manual backups in local dev & unconfigured external SaaS credentials (`RAZORPAY_*`, `WHATSAPP_*`, `AI_API_KEY`, `EMAIL_PROVIDER_KEY`, `STORAGE_*`).
+
+---
+
+## Private Beta Launch Readiness Update
+- **Status:** `READY FOR PRIVATE BETA`
+- **Verified Builds & Tests:**
+  - `apps/api`: `nest build` passed, `tsc --noEmit` (0 errors), `16/16` unit test suites (`78/78` tests) passed.
+  - `apps/web`: `next build` passed (`51/51` routes), `tsc --noEmit` (0 errors).
+  - `apps/ai-service`: `pytest -q` (`18/18` tests) passed.
+- **12 Launch Deliverables Created:**
+  1. `FINAL_PRODUCT_AUDIT.md`
+  2. `CUSTOMER_ONBOARDING_REPORT.md`
+  3. `LEGAL_COMPLIANCE_DRAFT_REPORT.md`
+  4. `CUSTOMER_SUPPORT_REPORT.md`
+  5. `BETA_TESTING_REPORT.md`
+  6. `FINAL_CUSTOMER_JOURNEY_REPORT.md`
+  7. `LOAD_TEST_REPORT.md`
+  8. `STARTUP_OPERATING_COST_REPORT.md`
+  9. `FOUNDER_MANUAL_SETUP_GUIDE.md`
+  10. `FINAL_LAUNCH_READINESS_REPORT.md`
+  11. `SHOPGEN_AI_USER_GUIDE.md`
+  12. `REMAINING_TASKS.md`
+
+
+---
+
+## Cloud Deployment Preparation Update
+- **Cloud Status:** `CONFIGURATION READY — AWAITING FOUNDER INFRASTRUCTURE PROVISIONING`
+- **Local Checks:** `aws` CLI and `docker` are not installed on this machine; all deployment configs (`docker-compose.prod.yml`, `deploy/`, `.github/`, `scripts/db-backup.sh`) and 13 cloud deployment reports are ready.

@@ -6,8 +6,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { SubscriptionStatus, UserStatus } from '@prisma/client';
 import { CurrentUser, FounderOnly, RequestUser } from '../auth/auth.types';
 import { FounderGuard, JwtAuthGuard } from '../auth/guards';
@@ -77,9 +79,27 @@ export class FounderController {
   grantSubscription(
     @CurrentUser() actor: RequestUser,
     @Param('organizationId') organizationId: string,
-    @Body('reason') reason: string,
+    @Body() body: { reason: string; days?: number; expiresAt?: string },
   ) {
-    return this.founderService.manualAccessOverride(actor.id, organizationId, true, reason);
+    return this.founderService.manualAccessOverride(
+      actor.id,
+      organizationId,
+      true,
+      body?.reason,
+      { days: body?.days, expiresAt: body?.expiresAt },
+    );
+  }
+
+  @Get('reports/export')
+  async exportReport(
+    @CurrentUser() actor: RequestUser,
+    @Query('type') type: 'subscriptions' | 'payments' | 'businesses' = 'subscriptions',
+    @Res() res: Response,
+  ) {
+    const { filename, csv } = await this.founderService.exportPlatformReport(actor.id, type);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(csv);
   }
 
   @Post('subscriptions/:organizationId/revoke')
@@ -247,5 +267,41 @@ export class FounderController {
   @Patch('notifications/:id/read')
   markNotificationRead(@CurrentUser() actor: RequestUser, @Param('id') id: string) {
     return this.superManager.markFounderNotificationRead(actor.id, id);
+  }
+
+  @Get('ai-usage')
+  getAiUsageOverview() {
+    return this.founderService.getFounderAiUsageOverview();
+  }
+
+  @Get('ads-monitoring')
+  getAdsMonitoring() {
+    return this.founderService.getFounderAdvertisingMonitoring();
+  }
+
+  @Get('email-logs')
+  getEmailLogs(
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.founderService.getFounderEmailLogs({
+      status,
+      search,
+      limit: limit ? Number(limit) : 50,
+    });
+  }
+
+  @Patch('ai-usage/:organizationId/limit')
+  updateOrganizationAiLimit(
+    @CurrentUser() actor: RequestUser,
+    @Param('organizationId') organizationId: string,
+    @Body('monthlyTokenLimit') monthlyTokenLimit: number,
+  ) {
+    return this.founderService.updateOrganizationAiLimit(
+      actor.id,
+      organizationId,
+      Number(monthlyTokenLimit),
+    );
   }
 }

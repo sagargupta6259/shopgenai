@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -10,7 +9,6 @@ import { apiFetch } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 
 export default function RegisterPage() {
-  const router = useRouter();
   const { lang, setLang, t } = useI18n();
   const hi = lang === 'hi';
   const [fullName, setFullName] = useState('');
@@ -18,17 +16,25 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [verificationState, setVerificationState] = useState<{
     message: string;
-    token?: string;
+    email: string;
     verified?: boolean;
   } | null>(null);
+
+  const hasMinLen = password.length >= 8;
+  const hasMix = /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9]/.test(password);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (password !== confirmPassword) {
+      setError(hi ? 'पासवर्ड और कन्फर्म पासवर्ड मेल नहीं खाते' : 'Password and confirm password do not match');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch('/auth/register', {
@@ -39,33 +45,16 @@ export default function RegisterPage() {
           email,
           phone: phone || undefined,
           password,
+          confirmPassword,
+          preferredLang: lang,
         }),
       });
       setVerificationState({
         message: res.message,
-        token: res.verificationToken,
+        email,
       });
     } catch (err: any) {
       setError(err.message || 'Registration failed');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleVerifyToken(token: string) {
-    setError('');
-    setLoading(true);
-    try {
-      await apiFetch('/auth/verify-email', {
-        method: 'POST',
-        body: JSON.stringify({ token }),
-      });
-      setVerificationState((prev) =>
-        prev ? { ...prev, verified: true, message: 'Email verified! Your 10-day free trial is now active.' } : null,
-      );
-      setTimeout(() => router.push('/login'), 1200);
-    } catch (err: any) {
-      setError(err.message || 'Verification failed');
     } finally {
       setLoading(false);
     }
@@ -108,19 +97,12 @@ export default function RegisterPage() {
               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
               <p className="text-sm text-slate-800">{verificationState.message}</p>
             </div>
-            {verificationState.token && !verificationState.verified && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handleVerifyToken(verificationState.token!)}
-                className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-2.5 text-sm font-semibold text-white hover:brightness-105 transition"
-              >
-                {loading ? 'Verifying...' : 'Verify Email & Activate 10-Day Free Trial'}
-              </button>
-            )}
             <div className="text-center text-xs text-stone-600">
-              <Link href="/verify-email" className="text-emerald-700 font-medium hover:underline">
-                Or verify using token manually
+              <Link
+                href={`/verify-email?email=${encodeURIComponent(verificationState.email)}`}
+                className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white font-semibold hover:bg-emerald-700 transition"
+              >
+                {hi ? '6-अंकों के OTP से ईमेल सत्यापित करें →' : 'Verify with 6-Digit Email OTP →'}
               </Link>
             </div>
           </div>
@@ -187,7 +169,32 @@ export default function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-emerald-600 focus:outline-none"
-                placeholder={hi ? 'मजबूत पासवर्ड बनाएं' : 'Create a strong password'}
+                placeholder={hi ? 'मजबूत पासवर्ड बनाएं' : 'Create a strong password (Abc@1234)'}
+              />
+              {password.length > 0 && (
+                <div className="mt-1 flex gap-3 text-[11px]">
+                  <span className={hasMinLen ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                    ✓ 8+ chars
+                  </span>
+                  <span className={hasMix ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                    ✓ Upper, lower, number &amp; symbol
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700">
+                {hi ? 'पासवर्ड की पुष्टि करें' : 'Confirm Password'}
+              </label>
+              <input
+                required
+                minLength={8}
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-emerald-600 focus:outline-none"
+                placeholder={hi ? 'पासवर्ड दोबारा दर्ज करें' : 'Re-enter password'}
               />
             </div>
 

@@ -2,12 +2,14 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { GlobalRole, SubscriptionStatus, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { notifyFounders } from '../common/founder-notify.util';
 import { fromPaise, toPaise } from '../common/money.util';
+import { QueueService } from '../queue/queue.service';
 import { FounderService } from './founder.service';
 
 const DEFAULT_PLATFORM_AUTOMATIONS = [
@@ -109,6 +111,7 @@ export class FounderSuperManagerService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly founderService: FounderService,
+    @Optional() private readonly queueService?: QueueService,
   ) {}
 
   async ensureSeededPlatformState() {
@@ -701,10 +704,25 @@ export class FounderSuperManagerService {
       }),
     ]);
 
+    const redisConfigured = Boolean(this.queueService?.isRedisConfigured());
+    const redisConnected = redisConfigured ? Boolean(await this.queueService?.pingRedis()) : false;
+    const emailConfigured = Boolean(
+      process.env.EMAIL_FROM &&
+        (process.env.EMAIL_PROVIDER_KEY ||
+          process.env.RESEND_API_KEY ||
+          process.env.BREVO_API_KEY ||
+          process.env.SMTP_HOST),
+    );
+
     return {
       services: {
         api: { status: 'HEALTHY', uptimeSeconds: Math.floor(process.uptime()) },
         database: { status: dbStatus },
+        redis: {
+          status: !redisConfigured ? 'UNCONFIGURED' : redisConnected ? 'HEALTHY' : 'DISCONNECTED',
+          configured: redisConfigured,
+          connected: redisConnected,
+        },
         frontend: { status: 'CONFIGURED', origin: process.env.CORS_ORIGIN || 'http://localhost:3000' },
         aiService: {
           status: aiReachable ? (aiLlmConfigured ? 'LIVE_LLM' : 'DETERMINISTIC_FALLBACK') : 'LOCAL_FALLBACK',
@@ -715,7 +733,7 @@ export class FounderSuperManagerService {
           status: process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET ? 'CONFIGURED' : 'TEST_OR_PENDING',
           webhookSecretConfigured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET),
         },
-        email: { status: process.env.EMAIL_PROVIDER_KEY ? 'CONFIGURED' : 'TEST_TOKEN_MODE' },
+        email: { status: emailConfigured ? 'CONFIGURED' : 'TEST_TOKEN_MODE' },
         whatsapp: { status: process.env.WHATSAPP_ACCESS_TOKEN ? 'CONFIGURED' : 'CONFIGURATION_PENDING' },
         storage: {
           status: process.env.STORAGE_ENDPOINT && process.env.STORAGE_ACCESS_KEY ? 'S3_CONFIGURED' : 'LOCAL_PRIVATE_DISK',

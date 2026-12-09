@@ -7,10 +7,11 @@ import {
   Param,
   Post,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { TenantRole } from '@prisma/client';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { CurrentUser, RequestUser, Roles } from '../auth/auth.types';
 import { JwtAuthGuard, RolesGuard } from '../auth/guards';
 import { BillingService } from './billing.service';
@@ -50,6 +51,36 @@ export class BillingController {
     return this.billingService.createDynamicUpiOrder(user, Boolean(consentGiven));
   }
 
+  @Post('billing/recurring-subscription')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  createRecurringSubscription(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { consentGiven: boolean; autoRenewConsent: boolean },
+  ) {
+    return this.billingService.createRecurringSubscription(
+      user,
+      Boolean(body?.consentGiven),
+      Boolean(body?.autoRenewConsent),
+    );
+  }
+
+  @Post('billing/verify-subscription')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  @HttpCode(200)
+  verifyRecurringSubscription(
+    @CurrentUser() user: RequestUser,
+    @Body()
+    body: {
+      razorpaySubscriptionId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    },
+  ) {
+    return this.billingService.verifyRecurringSubscriptionPayment(user, body);
+  }
+
   @Get('billing/dynamic-upi/order/:orderId/status')
   @UseGuards(JwtAuthGuard)
   checkDynamicUpiOrderStatus(
@@ -73,6 +104,29 @@ export class BillingController {
     },
   ) {
     return this.billingService.verifyRazorpayPayment(user, body);
+  }
+
+  @Get('billing/payments/:paymentId/receipt.pdf')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER, TenantRole.BUSINESS_ADMIN, TenantRole.ACCOUNTANT)
+  async downloadPaymentReceipt(
+    @CurrentUser() user: RequestUser,
+    @Param('paymentId') paymentId: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.billingService.generateSubscriptionReceiptPdf(
+      user,
+      paymentId,
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    return res.send(buffer);
+  }
+
+  @Get('billing/export-summary')
+  @UseGuards(JwtAuthGuard)
+  exportBillingSummary(@CurrentUser() user: RequestUser) {
+    return this.billingService.getBillingSummaryExport(user);
   }
 
   @Post('billing/cancel')

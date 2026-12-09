@@ -36,48 +36,16 @@ export class ReportsService {
     return businessId;
   }
 
-  private async computeProfitWindow(
-    organizationId: string,
-    start: Date,
-    end: Date,
-    storeId?: string,
-    businessId?: string,
+  private aggregateProfitRows(
+    sales: Array<{ subtotal: any; taxAmount: any; discountAmount: any; totalCogs: any }>,
+    returns: Array<{ refundAmount: any; cogsReversed: any }>,
+    expenses: Array<{ category: string; amount: any }>,
   ) {
-    const saleWhere: any = {
-      organizationId,
-      saleDate: { gte: start, lte: end },
-    };
-    const returnWhere: any = {
-      organizationId,
-      createdAt: { gte: start, lte: end },
-    };
-    const expenseWhere: any = {
-      organizationId,
-      expenseDate: { gte: start, lte: end },
-    };
-
-    if (storeId) {
-      saleWhere.storeId = storeId;
-      returnWhere.storeId = storeId;
-      expenseWhere.storeId = storeId;
-    } else if (businessId) {
-      saleWhere.businessId = businessId;
-      returnWhere.businessId = businessId;
-      expenseWhere.businessId = businessId;
-    }
-
-    const [sales, returns, expenses] = await Promise.all([
-      this.prisma.sale.findMany({ where: saleWhere }),
-      this.prisma.return.findMany({ where: returnWhere }),
-      this.prisma.expense.findMany({ where: expenseWhere }),
-    ]);
-
     let totalSalesPaise = 0;
     let totalDiscountsPaise = 0;
     let totalCogsPaise = 0;
 
     for (const s of sales) {
-      // subtotal + tax = gross billed before discount; totalAmount already has discount subtracted
       totalSalesPaise += toPaise(s.subtotal) + toPaise(s.taxAmount);
       totalDiscountsPaise += toPaise(s.discountAmount);
       totalCogsPaise += toPaise(s.totalCogs);
@@ -119,6 +87,62 @@ export class ReportsService {
         category,
         amount: fromPaise(paise),
       })),
+    };
+  }
+
+  private async computeProfitWindow(
+    organizationId: string,
+    start: Date,
+    end: Date,
+    storeId?: string,
+    businessId?: string,
+  ) {
+    const saleWhere: any = {
+      organizationId,
+      saleDate: { gte: start, lte: end },
+    };
+    const returnWhere: any = {
+      organizationId,
+      createdAt: { gte: start, lte: end },
+    };
+    const expenseWhere: any = {
+      organizationId,
+      expenseDate: { gte: start, lte: end },
+    };
+
+    if (storeId) {
+      saleWhere.storeId = storeId;
+      returnWhere.storeId = storeId;
+      expenseWhere.storeId = storeId;
+    } else if (businessId) {
+      saleWhere.businessId = businessId;
+      returnWhere.businessId = businessId;
+      expenseWhere.businessId = businessId;
+    }
+
+    const [sales, returns, expenses] = await this.prisma.withTenantContext(
+      organizationId,
+      false,
+      (tx) =>
+        Promise.all([
+          tx.sale.findMany({
+            where: saleWhere,
+            select: { storeId: true, subtotal: true, taxAmount: true, discountAmount: true, totalCogs: true },
+          }),
+          tx.return.findMany({
+            where: returnWhere,
+            select: { storeId: true, refundAmount: true, cogsReversed: true },
+          }),
+          tx.expense.findMany({
+            where: expenseWhere,
+            select: { storeId: true, category: true, amount: true },
+          }),
+        ]),
+    );
+
+    return {
+      ...this.aggregateProfitRows(sales, returns, expenses),
+      _raw: { sales, returns, expenses },
     };
   }
 
@@ -248,21 +272,23 @@ export class ReportsService {
       });
     }
 
-    const storePerformance = await Promise.all(
-      stores.map(async (st) => {
-        const stMetrics = await this.computeProfitWindow(orgId, start, end, st.id);
-        return {
-          storeId: st.id,
-          storeName: st.name,
-          city: st.city,
-          revenue: stMetrics.revenue,
-          orders: stMetrics.orderCount,
-          ...(hideProfit
-            ? {}
-            : { grossProfit: stMetrics.grossProfit, netProfit: stMetrics.netProfit }),
-        };
-      }),
-    );
+    const storePerformance = stores.map((st) => {
+      const stMetrics = this.aggregateProfitRows(
+        windowMetrics._raw.sales.filter((s) => s.storeId === st.id),
+        windowMetrics._raw.returns.filter((r) => r.storeId === st.id),
+        windowMetrics._raw.expenses.filter((e) => e.storeId === st.id),
+      );
+      return {
+        storeId: st.id,
+        storeName: st.name,
+        city: st.city,
+        revenue: stMetrics.revenue,
+        orders: stMetrics.orderCount,
+        ...(hideProfit
+          ? {}
+          : { grossProfit: stMetrics.grossProfit, netProfit: stMetrics.netProfit }),
+      };
+    });
 
     const dailySummaryInsight = hideProfit
       ? `Today: ₹${todayMetrics.revenue.toLocaleString('en-IN')} in sales across ${todayMetrics.orderCount} orders. ${lowStockProducts.length} items need restocking.`
@@ -328,7 +354,14 @@ export class ReportsService {
     const end = query.to ? new Date(query.to) : new Date(targetDate);
     if (!query.to) end.setHours(23, 59, 59, 999);
 
-    return this.computeProfitWindow(orgId, start, end, storeId, businessId);
+    const { _raw: _unusedDailyRaw, ...cleanDaily } = await this.computeProfitWindow(
+      orgId,
+      start,
+      end,
+      storeId,
+      businessId,
+    );
+    return cleanDaily;
   }
 
   async getMonthlyProfit(
@@ -340,23 +373,60 @@ export class ReportsService {
     const businessId = this.resolveBusinessFilter(user, query.businessId);
     const year = Number(query.year) || new Date().getFullYear();
 
-    const months: any[] = [];
-    for (let m = 0; m < 12; m++) {
+    const yearStart = new Date(year, 0, 1, 0, 0, 0, 0);
+    const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
+    const scopeFilter = storeId ? { storeId } : businessId ? { businessId } : {};
+
+    const [yearSales, yearReturns, yearExpenses] = await this.prisma.withTenantContext(
+      orgId,
+      false,
+      (tx) =>
+        Promise.all([
+          tx.sale.findMany({
+            where: { organizationId: orgId, saleDate: { gte: yearStart, lte: yearEnd }, ...scopeFilter },
+            select: { saleDate: true, subtotal: true, taxAmount: true, discountAmount: true, totalCogs: true },
+          }),
+          tx.return.findMany({
+            where: { organizationId: orgId, createdAt: { gte: yearStart, lte: yearEnd }, ...scopeFilter },
+            select: { createdAt: true, refundAmount: true, cogsReversed: true },
+          }),
+          tx.expense.findMany({
+            where: { organizationId: orgId, expenseDate: { gte: yearStart, lte: yearEnd }, ...scopeFilter },
+            select: { expenseDate: true, category: true, amount: true },
+          }),
+        ]),
+    );
+
+    const salesByMonth = Array.from({ length: 12 }, () => [] as typeof yearSales);
+    const returnsByMonth = Array.from({ length: 12 }, () => [] as typeof yearReturns);
+    const expensesByMonth = Array.from({ length: 12 }, () => [] as typeof yearExpenses);
+
+    for (const s of yearSales) {
+      const idx = s.saleDate.getMonth();
+      if (idx >= 0 && idx < 12) salesByMonth[idx].push(s);
+    }
+    for (const r of yearReturns) {
+      const idx = r.createdAt.getMonth();
+      if (idx >= 0 && idx < 12) returnsByMonth[idx].push(r);
+    }
+    for (const e of yearExpenses) {
+      const idx = e.expenseDate.getMonth();
+      if (idx >= 0 && idx < 12) expensesByMonth[idx].push(e);
+    }
+
+    const months = Array.from({ length: 12 }, (_, m) => {
       const start = new Date(year, m, 1, 0, 0, 0, 0);
-      const end = new Date(year, m + 1, 0, 23, 59, 59, 999);
-      const metrics = await this.computeProfitWindow(
-        orgId,
-        start,
-        end,
-        storeId,
-        businessId,
+      const metrics = this.aggregateProfitRows(
+        salesByMonth[m],
+        returnsByMonth[m],
+        expensesByMonth[m],
       );
-      months.push({
+      return {
         month: `${year}-${String(m + 1).padStart(2, '0')}`,
         label: start.toLocaleString('en-IN', { month: 'short' }),
         ...metrics,
-      });
-    }
+      };
+    });
 
     const yearlyTotals = months.reduce(
       (acc, m) => ({

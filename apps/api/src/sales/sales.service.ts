@@ -11,6 +11,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../auth/auth.types';
 import { fromPaise, toPaise } from '../common/money.util';
+import {
+  assertAssignedBusinessAccess,
+  resolveScopedBusinessId,
+} from '../common/tenant-scope.util';
 import { StorageService } from '../storage/storage.module';
 import { WhatsappService } from '../invoices/whatsapp.service';
 
@@ -126,6 +130,9 @@ export class SalesService {
     const orgId = this.ensureOrg(user);
     const where: any = { organizationId: orgId };
     if (query.storeId) where.storeId = query.storeId;
+    if (user.tenantRole !== TenantRole.BUSINESS_OWNER && user.assignedBusinessId) {
+      where.businessId = user.assignedBusinessId;
+    }
     if (
       (user.tenantRole === TenantRole.STORE_MANAGER || user.tenantRole === TenantRole.STAFF) &&
       user.assignedStoreId
@@ -241,6 +248,7 @@ export class SalesService {
       where: { id: dto.storeId, organizationId: orgId, deletedAt: null },
     });
     if (!store) throw new NotFoundException('Store not found');
+    assertAssignedBusinessAccess(user, store.businessId);
 
     if (
       (user.tenantRole === TenantRole.STORE_MANAGER || user.tenantRole === TenantRole.STAFF) &&
@@ -351,6 +359,11 @@ export class SalesService {
           where: { id: item.productId, organizationId: orgId, deletedAt: null },
         });
         if (!product) throw new NotFoundException(`Product ${item.productId} not found`);
+        if (product.businessId !== store.businessId) {
+          throw new BadRequestException(
+            `Product "${product.name}" belongs to a different business than store "${store.name}"`,
+          );
+        }
 
         const storePrice = await tx.storeProductPrice.findUnique({
           where: { storeId_productId: { storeId: store.id, productId: product.id } },
@@ -617,6 +630,7 @@ export class SalesService {
       select: { id: true, businessId: true, storeId: true, saleDate: true, totalAmount: true },
     });
     if (!saleHeader) throw new NotFoundException('Sale not found');
+    assertAssignedBusinessAccess(user, saleHeader.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -765,6 +779,7 @@ export class SalesService {
       },
     });
     if (!sale) throw new NotFoundException('Sale not found');
+    assertAssignedBusinessAccess(user, sale.businessId);
     if (
       (user.tenantRole === TenantRole.STORE_MANAGER || user.tenantRole === TenantRole.STAFF) &&
       user.assignedStoreId &&
@@ -1154,6 +1169,9 @@ export class SalesService {
     const orgId = this.ensureOrg(user);
     const where: any = { organizationId: orgId };
     if (query.storeId) where.storeId = query.storeId;
+    if (user.tenantRole !== TenantRole.BUSINESS_OWNER && user.assignedBusinessId) {
+      where.businessId = user.assignedBusinessId;
+    }
     if (
       (user.tenantRole === TenantRole.STORE_MANAGER || user.tenantRole === TenantRole.STAFF) &&
       user.assignedStoreId
@@ -1196,6 +1214,7 @@ export class SalesService {
       where: { id: dto.storeId, organizationId: orgId, deletedAt: null },
     });
     if (!store) throw new NotFoundException('Store not found');
+    assertAssignedBusinessAccess(user, store.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -1249,11 +1268,9 @@ export class SalesService {
 
   async listCustomers(user: RequestUser, businessId?: string) {
     const orgId = this.ensureOrg(user);
+    const scopedBusinessId = resolveScopedBusinessId(user, businessId);
     const where: any = { organizationId: orgId, deletedAt: null };
-    if (businessId) where.businessId = businessId;
-    if (user.assignedBusinessId && user.tenantRole !== TenantRole.BUSINESS_OWNER) {
-      where.businessId = user.assignedBusinessId;
-    }
+    if (scopedBusinessId) where.businessId = scopedBusinessId;
     return this.prisma.customer.findMany({
       where,
       orderBy: { totalSpent: 'desc' },
@@ -1280,7 +1297,7 @@ export class SalesService {
     if (!dto.name?.trim()) {
       throw new BadRequestException('Customer name is required');
     }
-    let businessId = dto.businessId;
+    let businessId = resolveScopedBusinessId(user, dto.businessId);
     if (businessId) {
       const bizCheck = await this.prisma.business.findFirst({
         where: { id: businessId, organizationId: orgId, deletedAt: null },
@@ -1299,6 +1316,7 @@ export class SalesService {
         where: { id: dto.storeId, organizationId: orgId, deletedAt: null },
       });
       if (!storeCheck) throw new NotFoundException('Store not found');
+      assertAssignedBusinessAccess(user, storeCheck.businessId);
     }
 
     return this.prisma.customer.create({

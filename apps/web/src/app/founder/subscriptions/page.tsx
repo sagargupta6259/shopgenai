@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, CreditCard, Search, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronUp, CreditCard, Download, Search, ShieldCheck } from 'lucide-react';
 import { FounderShell } from '@/components/FounderShell';
-import { apiFetch, formatInr } from '@/lib/api';
+import { apiFetch, downloadAuthenticatedFile, formatInr } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 
 type SubTab = 'ALL' | 'ACTIVE' | 'TRIAL_ACTIVE' | 'EXPIRED' | 'RENEWALS' | 'CANCELLED';
@@ -42,16 +42,35 @@ export default function FounderSubscriptionsPage() {
       grant ? 'Pilot access approved' : 'Policy violation',
     );
     if (!reason?.trim()) return;
+    let days: number | undefined;
+    if (grant) {
+      const daysInput = prompt('Enter complimentary validity duration in days (1-3650):', '30');
+      if (!daysInput) return;
+      days = Math.max(1, Math.min(3650, Number(daysInput) || 30));
+    }
     setErr('');
     try {
       await apiFetch(`/founder/subscriptions/${orgId}/${grant ? 'grant' : 'revoke'}`, {
         method: 'POST',
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify(grant ? { reason, days } : { reason }),
       });
-      setMsg(`Subscription access ${grant ? 'granted' : 'revoked'} cleanly with audit log.`);
+      setMsg(`Subscription access ${grant ? `granted for ${days} days` : 'revoked'} cleanly with audit log.`);
       await load();
     } catch (e: any) {
       setErr(e?.message || 'Override failed');
+    }
+  }
+
+  async function exportSubscriptionsCsv() {
+    setErr('');
+    try {
+      await downloadAuthenticatedFile(
+        '/founder/reports/export?type=subscriptions',
+        `shopgen-founder-subscriptions-${new Date().toISOString().slice(0, 10)}.csv`,
+      );
+      setMsg('Subscriptions report CSV exported (audit logged).');
+    } catch (e: any) {
+      setErr(e?.message || 'Export failed');
     }
   }
 
@@ -91,14 +110,24 @@ export default function FounderSubscriptionsPage() {
   return (
     <FounderShell>
       <div className="space-y-5 min-w-0">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-950">{L('Subscriptions & Plans', 'सब्सक्रिप्शन और प्लान')}</h1>
-          <p className="text-xs text-slate-500">
-            {L(
-              'Track active plans, 10-day free trials, expired trials, renewals, cancellations, and manual founder access overrides',
-              'सक्रिय प्लान, 10-दिन के मुफ्त ट्रायल, समाप्त ट्रायल, नवीनीकरण, रद्दीकरण और फ़ाउंडर एक्सेस ओवरराइड ट्रैक करें',
-            )}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-950">{L('Subscriptions & Plans', 'सब्सक्रिप्शन और प्लान')}</h1>
+            <p className="text-xs text-slate-500">
+              {L(
+                'Track active plans, 10-day free trials, expired trials, renewals, cancellations, and manual founder access overrides',
+                'सक्रिय प्लान, 10-दिन के मुफ्त ट्रायल, समाप्त ट्रायल, नवीनीकरण, रद्दीकरण और फ़ाउंडर एक्सेस ओवरराइड ट्रैक करें',
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={exportSubscriptionsCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-700" />
+            {L('Export Report CSV', 'रिपोर्ट CSV निर्यात करें')}
+          </button>
         </div>
 
         {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-900">{msg}</div>}

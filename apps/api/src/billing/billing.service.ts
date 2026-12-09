@@ -4,17 +4,20 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { SubscriptionStatus, Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
+import PDFDocument = require('pdfkit');
 import Razorpay = require('razorpay');
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../auth/auth.types';
 import { generateSecureToken, sha256 } from '../common/crypto.util';
 import { notifyFounders } from '../common/founder-notify.util';
+import { IntegrationDiagnosticsService } from '../integrations/integrations.service';
 
 export const SUBSCRIPTION_AMOUNT_PAISE = 29900; // Exact ₹299.00
 export const DYNAMIC_QR_EXPIRY_SECONDS = 900; // 15 minutes
@@ -24,6 +27,7 @@ export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    @Optional() private readonly integrations?: IntegrationDiagnosticsService,
   ) {}
 
   protected createRazorpayClient(): Razorpay | null {
@@ -34,7 +38,7 @@ export class BillingService {
   }
 
   async getPlan() {
-    return this.prisma.plan.upsert({
+    const plan = await this.prisma.plan.upsert({
       where: { code: 'ALL_ACCESS' },
       update: { priceInr: 299.0 },
       create: {
@@ -59,6 +63,15 @@ export class BillingService {
         ],
       },
     });
+    return {
+      ...plan,
+      baseAmountInr: 299,
+      baseAmountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+      taxIncluded: true,
+      taxNote: 'All-inclusive ₹299/month INR (applicable taxes included; no hidden surcharge)',
+      trialDays: 10,
+      singlePlanOnly: true,
+    };
   }
 
   async getSubscriptionStatus(user: RequestUser) {
@@ -126,21 +139,30 @@ export class BillingService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return {
-      isFounder: false,
-      organizationId: user.organizationId,
-      subscription: sub,
-      status: user.subscriptionStatus ?? sub?.status ?? org?.subscriptionStatus,
-      trialDaysRemaining,
-      currentPeriodStart: sub?.currentPeriodStart ?? null,
-      currentPeriodEnd: sub?.currentPeriodEnd ?? null,
-      plan,
-      activePendingOrder,
-      payments,
-      gatewayConfigured,
-      razorpayConfigured: gatewayConfigured,
-      razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
-    };
+      return {
+        isFounder: false,
+        organizationId: user.organizationId,
+        subscription: sub,
+        status: user.subscriptionStatus ?? sub?.status ?? org?.subscriptionStatus,
+        trialDaysRemaining,
+        trialStartDate: sub?.trialStartDate ?? org?.trialStartsAt ?? null,
+        trialEndDate: sub?.trialEndDate ?? org?.trialEndsAt ?? null,
+        currentPeriodStart: sub?.currentPeriodStart ?? null,
+        currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+        nextBillingAt: sub?.nextBillingAt ?? sub?.currentPeriodEnd ?? null,
+        autoRenewEnabled: Boolean(sub?.autoRenewEnabled),
+        lastFailureReason: sub?.lastFailureReason ?? null,
+        lastFailureAt: sub?.lastFailureAt ?? null,
+        complimentaryExpiresAt: sub?.complimentaryExpiresAt ?? null,
+        plan,
+        activePendingOrder,
+        payments,
+        gatewayConfigured,
+        razorpayConfigured: gatewayConfigured,
+        razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+        taxIncluded: true,
+        taxNote: '₹299/month INR (taxes included)',
+      };
   }
 
   async createDynamicUpiOrder(user: RequestUser, consentGiven: boolean) {
@@ -343,13 +365,15 @@ export class BillingService {
       : {}) as Record<string, any>;
     const noteOrgId = notesMap.organizationId || notesMap.orgId;
     if (noteOrgId && noteOrgId !== payment.organizationId) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: 'FAILED',
-          notes: `Rejected: customer organization mismatch (${noteOrgId})`,
-        },
-      });
+      await this.prisma.withTenantContext(payment.organizationId, false, (tx) =>
+        tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: 'FAILED',
+            notes: `Rejected: customer organization mismatch (${noteOrgId})`,
+          },
+        }),
+      );
       await this.auditService.log({
         organizationId: payment.organizationId,
         actorRole: 'SYSTEM',
@@ -368,13 +392,15 @@ export class BillingService {
 
     const receivedPaise = Number(rzpPayment.amount);
     if (receivedPaise !== SUBSCRIPTION_AMOUNT_PAISE) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: 'FAILED',
-          notes: `Rejected: expected ₹299 (29900 paise), received ${receivedPaise} paise`,
-        },
-      });
+      await this.prisma.withTenantContext(payment.organizationId, false, (tx) =>
+        tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: 'FAILED',
+            notes: `Rejected: expected ₹299 (29900 paise), received ${receivedPaise} paise`,
+          },
+        }),
+      );
       await this.auditService.log({
         organizationId: payment.organizationId,
         actorRole: 'SYSTEM',
@@ -394,9 +420,11 @@ export class BillingService {
     }
 
     // Prevent duplicate transaction / payment reference reuse across orders
-    const duplicate = await this.prisma.payment.findUnique({
-      where: { providerPaymentId: rzpPayment.id },
-    });
+    const duplicate = await this.prisma.withFounderContext((tx) =>
+      tx.payment.findUnique({
+        where: { providerPaymentId: rzpPayment.id },
+      }),
+    );
     if (duplicate && duplicate.id !== payment.id) {
       await this.auditService.log({
         organizationId: payment.organizationId,
@@ -411,7 +439,9 @@ export class BillingService {
 
     const now = new Date();
     const existingSub = payment.subscriptionId
-      ? await this.prisma.subscription.findUnique({ where: { id: payment.subscriptionId } })
+      ? await this.prisma.withTenantContext(payment.organizationId, false, (tx) =>
+          tx.subscription.findUnique({ where: { id: payment.subscriptionId! } }),
+        )
       : null;
     const baseStart =
       existingSub?.currentPeriodEnd &&
@@ -422,9 +452,14 @@ export class BillingService {
     const periodEnd = new Date(baseStart);
     periodEnd.setMonth(periodEnd.getMonth() + 1);
 
+    const receiptNumber = `SG-RCP-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-${payment.id.slice(0, 6).toUpperCase()}`;
+
     let claimed = false;
     try {
-      claimed = await this.prisma.$transaction(async (tx): Promise<boolean> => {
+      claimed = await this.prisma.withTenantContext(
+        payment.organizationId,
+        false,
+        async (tx): Promise<boolean> => {
         const claimRes = await tx.payment.updateMany({
           where: { id: payment.id, status: { not: 'CAPTURED' } },
           data: {
@@ -432,6 +467,7 @@ export class BillingService {
             ...(signature ? { providerSignature: signature } : {}),
             status: 'CAPTURED',
             paidAt: now,
+            receiptNumber,
             notes: `Verified via ${source} (${rzpPayment.id})`,
           },
         });
@@ -448,6 +484,10 @@ export class BillingService {
               razorpayPaymentId: rzpPayment.id,
               currentPeriodStart: now,
               currentPeriodEnd: periodEnd,
+              nextBillingAt: periodEnd,
+              lastFailureReason: null,
+              lastFailureAt: null,
+              complimentaryExpiresAt: null,
               notes: `Activated via ${source} (${rzpPayment.id})`,
             },
           });
@@ -513,11 +553,28 @@ export class BillingService {
       actionUrl: '/founder/revenue',
     });
 
+    if (this.integrations && payment.submittedByUserId) {
+      const payer = await this.prisma.user
+        .findUnique({ where: { id: payment.submittedByUserId }, select: { email: true, fullName: true } })
+        .catch(() => null);
+      if (payer?.email) {
+        await this.integrations
+          .sendTransactionalEmailIfReady({
+            to: payer.email,
+            subject: `ShopGen AI Payment Receipt (${receiptNumber}) — ₹299/month`,
+            html: `<p>Namaste ${payer.fullName},</p><p>Your ₹299.00 INR payment (<code>${rzpPayment.id}</code>) for ShopGen AI All Access is verified. Receipt: <strong>${receiptNumber}</strong>. Active until ${periodEnd.toDateString()}.</p>`,
+            text: `ShopGen AI receipt ${receiptNumber}: Rs 299.00 verified (${rzpPayment.id}). Active until ${periodEnd.toDateString()}.`,
+          })
+          .catch(() => {});
+      }
+    }
+
     return {
       status: 'CAPTURED',
       subscriptionStatus: SubscriptionStatus.ACTIVE,
       currentPeriodEnd: periodEnd,
       gatewayPaymentId: rzpPayment.id,
+      receiptNumber,
     };
   }
 
@@ -693,9 +750,305 @@ export class BillingService {
     };
   }
 
+  async createRecurringSubscription(
+    user: RequestUser,
+    consentGiven: boolean,
+    autoRenewConsent: boolean,
+  ) {
+    if (user.globalRole === 'FOUNDER_SUPER_ADMIN') {
+      throw new BadRequestException('Founder Super Admin has permanent free access');
+    }
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+    if (!consentGiven || !autoRenewConsent) {
+      throw new BadRequestException(
+        'Explicit customer consent and auto-renewal authorization are required before enabling monthly recurring billing (₹299/month).',
+      );
+    }
+
+    const razorpay = this.createRazorpayClient();
+    if (!razorpay) {
+      throw new ServiceUnavailableException({
+        code: 'GATEWAY_NOT_CONFIGURED',
+        gatewayConfigured: false,
+        message:
+          'Razorpay merchant API credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server.',
+      });
+    }
+
+    const plan = await this.getPlan();
+    const sub = await this.prisma.subscription.findFirst({
+      where: { organizationId: user.organizationId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!sub) throw new NotFoundException('Subscription record not found');
+
+    let rzpPlanId = process.env.RAZORPAY_PLAN_ID?.trim() || sub.razorpayPlanId || '';
+    if (!rzpPlanId) {
+      const createdPlan = await razorpay.plans.create({
+        period: 'monthly',
+        interval: 1,
+        item: {
+          name: 'ShopGen AI All Access (Monthly)',
+          amount: SUBSCRIPTION_AMOUNT_PAISE,
+          currency: 'INR',
+          description: 'ShopGen AI single-plan monthly subscription (₹299 INR, taxes included)',
+        },
+      });
+      rzpPlanId = createdPlan.id;
+    }
+
+    const now = new Date();
+    const internalOrderId = `SG-SUB-${Date.now()}-${generateSecureToken(3).toUpperCase()}`;
+    const rzpSub = await razorpay.subscriptions.create({
+      plan_id: rzpPlanId,
+      total_count: 120,
+      quantity: 1,
+      customer_notify: 1,
+      notes: {
+        organizationId: user.organizationId,
+        subscriptionId: sub.id,
+        internalOrderId,
+        planCode: plan.code,
+        consentAt: now.toISOString(),
+      },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.subscription.update({
+        where: { id: sub.id },
+        data: {
+          razorpayPlanId: rzpPlanId,
+          razorpaySubscriptionId: rzpSub.id,
+          autoRenewEnabled: true,
+          consentGiven: true,
+          consentAt: now,
+        },
+      });
+      await tx.payment.create({
+        data: {
+          organizationId: user.organizationId!,
+          subscriptionId: sub.id,
+          submittedByUserId: user.id,
+          amount: plan.priceInr,
+          currency: 'INR',
+          method: 'RAZORPAY_SUBSCRIPTION',
+          provider: 'RAZORPAY',
+          internalOrderId,
+          providerOrderId: rzpSub.id,
+          status: 'PENDING',
+          notes: `Monthly auto-renew subscription checkout initiated (${rzpSub.id}) for ₹299`,
+        },
+      });
+    });
+
+    await this.auditService.log({
+      organizationId: user.organizationId,
+      actorId: user.id,
+      actorRole: user.tenantRole || user.globalRole,
+      action: 'RAZORPAY_RECURRING_SUBSCRIPTION_CREATED',
+      entityType: 'Subscription',
+      entityId: sub.id,
+      afterJson: {
+        razorpaySubscriptionId: rzpSub.id,
+        razorpayPlanId: rzpPlanId,
+        amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+      },
+    });
+
+    return {
+      orderId: internalOrderId,
+      razorpaySubscriptionId: rzpSub.id,
+      razorpayPlanId: rzpPlanId,
+      razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+      amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+      amountInr: 299,
+      currency: 'INR',
+      autoRenewEnabled: true,
+      shortUrl: (rzpSub as any).short_url || null,
+    };
+  }
+
+  async verifyRecurringSubscriptionPayment(
+    user: RequestUser,
+    dto: { razorpaySubscriptionId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) {
+    if (!user.organizationId) throw new ForbiddenException('Organization context required');
+    const secret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    const razorpay = this.createRazorpayClient();
+    if (!secret || !razorpay) {
+      throw new ServiceUnavailableException('Razorpay merchant credentials are not configured');
+    }
+
+    const sub = await this.prisma.subscription.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        razorpaySubscriptionId: dto.razorpaySubscriptionId,
+      },
+    });
+    if (!sub) {
+      throw new NotFoundException('Subscription authorization record not found');
+    }
+
+    // Official Razorpay Subscription checkout signature: HMAC_SHA256(razorpay_payment_id|razorpay_subscription_id)
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`${dto.razorpayPaymentId}|${dto.razorpaySubscriptionId}`)
+      .digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(dto.razorpaySignature || '', 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      throw new BadRequestException('Invalid Razorpay subscription signature');
+    }
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        subscriptionId: sub.id,
+        OR: [{ providerOrderId: dto.razorpaySubscriptionId }, { status: 'PENDING' }],
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!payment) {
+      throw new NotFoundException('Pending subscription payment record not found');
+    }
+
+    const rzpPayment = await razorpay.payments.fetch(dto.razorpayPaymentId);
+    const result = await this.activateVerifiedPayment(
+      payment,
+      rzpPayment,
+      'RAZORPAY_SUBSCRIPTION_SIGNATURE',
+      dto.razorpaySignature,
+    );
+
+    await this.prisma.subscription.update({
+      where: { id: sub.id },
+      data: { autoRenewEnabled: true, consentGiven: true },
+    });
+
+    return {
+      status: SubscriptionStatus.ACTIVE,
+      currentPeriodEnd: result.currentPeriodEnd,
+      receiptNumber: result.receiptNumber,
+      autoRenewEnabled: true,
+    };
+  }
+
+  async generateSubscriptionReceiptPdf(
+    user: RequestUser,
+    paymentId: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        id: paymentId,
+        organizationId: user.organizationId,
+        subscriptionId: { not: null },
+      },
+      include: {
+        organization: { select: { name: true } },
+        subscription: { include: { plan: true } },
+      },
+    });
+    if (!payment) {
+      throw new NotFoundException('Subscription payment receipt not found');
+    }
+    if (!['CAPTURED', 'REFUNDED'].includes(payment.status)) {
+      throw new BadRequestException('Receipts are available only for verified or refunded payments');
+    }
+
+    const receiptNo =
+      payment.receiptNumber ||
+      `SG-RCP-${payment.createdAt.getFullYear()}-${payment.id.slice(0, 6).toUpperCase()}`;
+
+    const buffer = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 48, size: 'A4' });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(20).fillColor('#064e3b').text('ShopGen AI — Subscription Receipt');
+      doc.moveDown(0.3);
+      doc.fontSize(10).fillColor('#475569').text('AI Business Operating System • Official SaaS Tax Receipt');
+      doc.moveDown(1);
+
+      doc.fontSize(11).fillColor('#0f172a');
+      doc.text(`Receipt Number: ${receiptNo}`);
+      doc.text(`Organization: ${payment.organization?.name || 'Customer Organization'}`);
+      doc.text(`Plan: ${payment.subscription?.plan?.name || 'ShopGen AI All Access'} (Single Plan)`);
+      doc.text(`Billing Amount: Rs ${Number(payment.amount).toFixed(2)} INR (All taxes included)`);
+      doc.text(`Payment Status: ${payment.status}`);
+      doc.text(`Method: ${payment.method}`);
+      doc.text(`Internal Order ID: ${payment.internalOrderId || '—'}`);
+      doc.text(`Gateway Payment ID: ${payment.providerPaymentId || '—'}`);
+      doc.text(`Paid On: ${(payment.paidAt || payment.createdAt).toISOString()}`);
+      if (payment.status === 'REFUNDED') {
+        doc.moveDown(0.5).fillColor('#be123c').text(`Refunded: ${payment.refundReason || payment.notes || 'Processed'}`);
+      }
+
+      doc.moveDown(1.5).fontSize(9).fillColor('#64748b').text(
+        'Generated automatically by ShopGen AI. SaaS subscription collections are strictly separate from customer invoice payments.',
+      );
+      doc.end();
+    });
+
+    return {
+      buffer,
+      filename: `${receiptNo.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`,
+    };
+  }
+
+  async getBillingSummaryExport(user: RequestUser) {
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+    const status = await this.getSubscriptionStatus(user);
+    return {
+      exportedAt: new Date().toISOString(),
+      organizationId: user.organizationId,
+      planPriceInr: 299,
+      subscriptionStatus: status.status,
+      trialDaysRemaining: status.trialDaysRemaining,
+      currentPeriodEnd: status.currentPeriodEnd,
+      payments: status.payments.map((p: any) => ({
+        id: p.id,
+        receiptNumber: p.receiptNumber,
+        amountInr: Number(p.amount),
+        currency: p.currency,
+        method: p.method,
+        status: p.status,
+        internalOrderId: p.internalOrderId,
+        providerPaymentId: p.providerPaymentId,
+        paidAt: p.paidAt,
+        createdAt: p.createdAt,
+      })),
+    };
+  }
+
   async cancelSubscription(user: RequestUser, reason?: string) {
     if (!user.organizationId) throw new ForbiddenException('Organization context required');
     const now = new Date();
+
+    const latestSub = await this.prisma.subscription.findFirst({
+      where: { organizationId: user.organizationId },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (latestSub?.razorpaySubscriptionId) {
+      const razorpay = this.createRazorpayClient();
+      if (razorpay) {
+        try {
+          await razorpay.subscriptions.cancel(latestSub.razorpaySubscriptionId, false);
+        } catch {
+          // Proceed cleanly if already cancelled or cancelled outside gateway sandbox
+        }
+      }
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.organization.update({
@@ -706,8 +1059,20 @@ export class BillingService {
         where: { organizationId: user.organizationId! },
         data: {
           status: SubscriptionStatus.CANCELLED,
+          autoRenewEnabled: false,
           cancelledAt: now,
           notes: reason || 'Cancelled by owner',
+        },
+      });
+      await tx.notification.create({
+        data: {
+          organizationId: user.organizationId!,
+          userId: user.id,
+          type: 'SUBSCRIPTION_CANCELLED',
+          title: 'Subscription Cancelled',
+          message:
+            'Your ₹299/month ShopGen AI subscription has been cancelled. Your business data stays safely preserved and exportable.',
+          actionUrl: '/dashboard/subscription',
         },
       });
     });
@@ -720,6 +1085,13 @@ export class BillingService {
       entityType: 'Organization',
       entityId: user.organizationId,
       afterJson: { reason: reason || null },
+    });
+
+    await notifyFounders(this.prisma, {
+      type: 'FOUNDER_SUBSCRIPTION_CANCELLED',
+      title: 'Customer Subscription Cancelled',
+      message: `Organization ${user.organizationId} cancelled its ₹299/month plan (${reason || 'owner request'}).`,
+      actionUrl: '/founder/subscriptions',
     });
 
     return { status: SubscriptionStatus.CANCELLED, cancelledAt: now };
@@ -768,64 +1140,214 @@ export class BillingService {
 
     const paymentEntity = event.payload?.payment?.entity;
     const qrEntity = event.payload?.qr_code?.entity;
+    const subEntity = event.payload?.subscription?.entity;
+    const refundEntity = event.payload?.refund?.entity;
 
-    const payment = await this.prisma.payment.findFirst({
-      where: {
-        OR: [
-          ...(qrEntity?.id ? [{ qrCodeId: qrEntity.id }] : []),
-          ...(paymentEntity?.order_id ? [{ providerOrderId: paymentEntity.order_id }] : []),
-        ],
-      },
-    });
+    const orderOrQrMatches = [
+      ...(qrEntity?.id ? [{ qrCodeId: qrEntity.id }] : []),
+      ...(paymentEntity?.order_id ? [{ providerOrderId: paymentEntity.order_id }] : []),
+      ...(eventType === 'refund.processed' && refundEntity?.payment_id
+        ? [{ providerPaymentId: refundEntity.payment_id }]
+        : []),
+    ];
 
-    if (payment) {
-      try {
+    let payment =
+      orderOrQrMatches.length > 0
+        ? await this.prisma.withFounderContext((tx) =>
+            tx.payment.findFirst({
+              where: { OR: orderOrQrMatches },
+            }),
+          )
+        : null;
+
+    const matchedSub = subEntity?.id
+      ? await this.prisma.withFounderContext((tx) =>
+          tx.subscription.findFirst({
+            where: { razorpaySubscriptionId: subEntity.id },
+            orderBy: { createdAt: 'desc' },
+          }),
+        )
+      : null;
+
+    let resolvedOrgId: string | null = payment?.organizationId ?? matchedSub?.organizationId ?? null;
+
+    try {
+      if (eventType === 'subscription.charged') {
+        if (!paymentEntity || !matchedSub) {
+          throw new BadRequestException('Missing subscription or payment entity for renewal charge');
+        }
+        if (!payment) {
+          // Monthly recurring renewal charge: stage pending record first so activateVerifiedPayment validates ₹299 + unique ref
+          const internalOrderId = `SG-REN-${Date.now()}-${generateSecureToken(3).toUpperCase()}`;
+          payment = await this.prisma.withTenantContext(matchedSub.organizationId, false, (tx) =>
+            tx.payment.create({
+              data: {
+                organizationId: matchedSub.organizationId,
+                subscriptionId: matchedSub.id,
+                amount: 299.0,
+                currency: 'INR',
+                method: 'RAZORPAY_SUBSCRIPTION',
+                provider: 'RAZORPAY',
+                internalOrderId,
+                providerOrderId: paymentEntity.order_id || subEntity.id,
+                status: 'PENDING',
+                notes: `Monthly auto-renewal charge webhook (${subEntity.id})`,
+              },
+            }),
+          );
+          resolvedOrgId = matchedSub.organizationId;
+        }
+        await this.activateVerifiedPayment(payment, paymentEntity, `RAZORPAY_WEBHOOK:${eventType}`);
+      } else if (eventType === 'subscription.authenticated' || eventType === 'subscription.activated') {
+        if (matchedSub) {
+          await this.prisma.withTenantContext(matchedSub.organizationId, false, (tx) =>
+            tx.subscription.update({
+              where: { id: matchedSub.id },
+              data: { autoRenewEnabled: true, consentGiven: true },
+            }),
+          );
+        }
+      } else if (eventType === 'subscription.pending' || eventType === 'subscription.halted') {
+        if (matchedSub) {
+          const nextStatus =
+            eventType === 'subscription.halted'
+              ? SubscriptionStatus.SUSPENDED
+              : SubscriptionStatus.PAST_DUE;
+          const failReason =
+            paymentEntity?.error_description ||
+            (eventType === 'subscription.halted'
+              ? 'Recurring subscription halted after repeated renewal failures'
+              : 'Recurring payment past due — update payment method or pay manually');
+          await this.prisma.withTenantContext(matchedSub.organizationId, false, async (tx) => {
+            await tx.subscription.update({
+              where: { id: matchedSub.id },
+              data: {
+                status: nextStatus,
+                lastFailureReason: failReason,
+                lastFailureAt: new Date(),
+              },
+            });
+            await tx.organization.update({
+              where: { id: matchedSub.organizationId },
+              data: { subscriptionStatus: nextStatus },
+            });
+            await tx.notification.create({
+              data: {
+                organizationId: matchedSub.organizationId,
+                type: 'PAYMENT_FAILED',
+                title: nextStatus === SubscriptionStatus.SUSPENDED ? 'Subscription Suspended' : 'Subscription Payment Past Due',
+                message: failReason,
+                actionUrl: '/dashboard/subscription',
+              },
+            });
+          });
+          await notifyFounders(this.prisma, {
+            type: 'FOUNDER_PAYMENT_FAILED',
+            title: `Subscription ${nextStatus}`,
+            message: `${matchedSub.organizationId} transitioned to ${nextStatus}: ${failReason}`,
+            actionUrl: '/founder/subscriptions',
+          });
+        }
+      } else if (eventType === 'subscription.cancelled') {
+        if (matchedSub) {
+          await this.prisma.withTenantContext(matchedSub.organizationId, false, async (tx) => {
+            await tx.subscription.update({
+              where: { id: matchedSub.id },
+              data: {
+                status: SubscriptionStatus.CANCELLED,
+                autoRenewEnabled: false,
+                cancelledAt: new Date(),
+              },
+            });
+            await tx.organization.update({
+              where: { id: matchedSub.organizationId },
+              data: { subscriptionStatus: SubscriptionStatus.CANCELLED },
+            });
+          });
+        }
+      } else if (eventType === 'refund.processed' && payment) {
+        await this.prisma.withTenantContext(payment.organizationId, false, async (tx) => {
+          await tx.payment.update({
+            where: { id: payment!.id },
+            data: {
+              status: 'REFUNDED',
+              refundedAt: new Date(),
+              refundReason: refundEntity?.notes?.reason || 'Refund processed by Razorpay',
+              notes: `Razorpay refund processed (${refundEntity?.id || 'webhook'})`,
+            },
+          });
+          await tx.notification.create({
+            data: {
+              organizationId: payment!.organizationId,
+              type: 'PAYMENT_REFUNDED',
+              title: 'Subscription Payment Refunded',
+              message: `Refund processed for ₹${Number(payment!.amount).toFixed(2)} (${refundEntity?.id || payment!.providerPaymentId || ''}).`,
+              actionUrl: '/dashboard/subscription',
+            },
+          });
+        });
+      } else if (payment) {
         if (eventType === 'qr_code.credited' || eventType === 'payment.captured') {
           if (!paymentEntity) {
             throw new BadRequestException('Missing payment entity in webhook payload');
           }
           await this.activateVerifiedPayment(payment, paymentEntity, `RAZORPAY_WEBHOOK:${eventType}`);
         } else if (eventType === 'payment.failed') {
-          await this.prisma.$transaction(async (tx) => {
+          const reason = paymentEntity?.error_description || 'Payment failed';
+          await this.prisma.withTenantContext(payment.organizationId, false, async (tx) => {
             await tx.payment.update({
-              where: { id: payment.id },
-              data: {
-                status: 'FAILED',
-                notes: paymentEntity?.error_description || 'Payment failed',
-              },
+              where: { id: payment!.id },
+              data: { status: 'FAILED', notes: reason },
             });
+            if (payment!.subscriptionId) {
+              await tx.subscription.update({
+                where: { id: payment!.subscriptionId },
+                data: { lastFailureReason: reason, lastFailureAt: new Date() },
+              });
+            }
             await tx.organization.update({
-              where: { id: payment.organizationId },
+              where: { id: payment!.organizationId },
               data: { subscriptionStatus: SubscriptionStatus.PAYMENT_FAILED },
+            });
+            await tx.notification.create({
+              data: {
+                organizationId: payment!.organizationId,
+                type: 'PAYMENT_FAILED',
+                title: 'Subscription Payment Failed',
+                message: `Your ₹299/month payment attempt failed (${reason}). Retry checkout safely from Subscription & Billing.`,
+                actionUrl: '/dashboard/subscription',
+              },
             });
           });
           await notifyFounders(this.prisma, {
             type: 'FOUNDER_PAYMENT_FAILED',
             title: 'Subscription Payment Failed',
-            message: `Payment failed for order ${payment.internalOrderId || payment.providerOrderId}: ${paymentEntity?.error_description || 'Gateway declined'}.`,
+            message: `Payment failed for order ${payment.internalOrderId || payment.providerOrderId}: ${reason}.`,
             actionUrl: '/founder/revenue',
           });
         } else if (eventType === 'qr_code.closed' && payment.status === 'PENDING') {
-          await this.prisma.payment.update({
-            where: { id: payment.id },
-            data: { status: 'EXPIRED', notes: `QR closed (${qrEntity?.close_reason || 'expired'})` },
-          });
+          await this.prisma.withTenantContext(payment.organizationId, false, (tx) =>
+            tx.payment.update({
+              where: { id: payment!.id },
+              data: { status: 'EXPIRED', notes: `QR closed (${qrEntity?.close_reason || 'expired'})` },
+            }),
+          );
         }
-      } catch (err: any) {
-        await this.prisma.billingWebhookEvent.upsert({
-          where: { eventKey },
-          update: { status: 'REJECTED', errorMessage: err?.message || 'Webhook rejected' },
-          create: {
-            eventKey,
-            eventType,
-            paymentId: payment.id,
-            organizationId: payment.organizationId,
-            status: 'REJECTED',
-            errorMessage: err?.message || 'Webhook rejected',
-          },
-        });
-        throw err;
       }
+    } catch (err: any) {
+      await this.prisma.billingWebhookEvent.upsert({
+        where: { eventKey },
+        update: { status: 'REJECTED', errorMessage: err?.message || 'Webhook rejected' },
+        create: {
+          eventKey,
+          eventType,
+          paymentId: payment?.id ?? null,
+          organizationId: resolvedOrgId,
+          status: 'REJECTED',
+          errorMessage: err?.message || 'Webhook rejected',
+        },
+      });
+      throw err;
     }
 
     await this.prisma.billingWebhookEvent.upsert({
@@ -835,7 +1357,7 @@ export class BillingService {
         eventKey,
         eventType,
         paymentId: payment?.id ?? null,
-        organizationId: payment?.organizationId ?? null,
+        organizationId: resolvedOrgId,
         status: 'PROCESSED',
       },
     });

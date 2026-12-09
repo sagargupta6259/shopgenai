@@ -8,7 +8,7 @@
 
 ShopGen AI runs as three cooperative services backed by PostgreSQL (and optional Redis/S3):
 1. **Frontend Web (`apps/web`)**: Next.js `15.2.3` (`next start -p 3000`) proxying `/api/*` via `BACKEND_INTERNAL_URL` (default `http://127.0.0.1:4000`).
-2. **Backend API (`apps/api`)**: NestJS `11.0.1` (`node dist/main`, listens on `PORT`, default `4000`) with `/api` global prefix, JWT + HTTP-only cookies, Argon2id, Razorpay SDK, and Meta WhatsApp webhooks.
+2. **Backend API (`apps/api`)**: NestJS `11.0.1` (`node dist/src/main`, listens on `PORT`, default `4000`) with `/api` global prefix, JWT + HTTP-only cookies, Argon2id, Razorpay SDK, and Meta WhatsApp webhooks.
 3. **AI Microservice (`apps/ai-service`)**: Python FastAPI (`uvicorn main:app --host 127.0.0.1 --port 8000`) handling invoice OCR extraction, draft ad creative generation, and advisor metric explanations (with automatic deterministic fallback if `AI_API_KEY` or the Python service is unreachable).
 4. **PostgreSQL 16+**: Stores multi-tenant data with Prisma ORM (`apps/api/prisma/schema.prisma`) and Row-Level Security (`apps/api/prisma/rls.sql`).
 
@@ -42,7 +42,7 @@ python3 -m venv .venv
 ```
 
 ### Production Process Startup Commands
-- **API (`apps/api`)**: `NODE_ENV=production node apps/api/dist/main`
+- **API (`apps/api`)**: `NODE_ENV=production node apps/api/dist/src/main`
 - **Web (`apps/web`)**: `NODE_ENV=production npm --workspace=apps/web run start`
 - **AI Microservice (`apps/ai-service`)**: `apps/ai-service/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --workers 2`
 
@@ -115,7 +115,7 @@ openssl rand -hex 24   # -> WHATSAPP_WEBHOOK_VERIFY_TOKEN
 
 | Service | Required Environment Variables | Unconfigured Behavior |
 |---|---|---|
-| **Razorpay (₹600/mo & Dynamic UPI QR)** | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Billing checkout returns `503` cleanly without fabricating payments. Configure webhook URL `https://<api-domain>/api/webhooks/razorpay` for `payment.captured` and `qr_code.credited`. |
+| **Razorpay (₹299/mo & Dynamic UPI QR)** | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Billing checkout returns `503` cleanly without fabricating payments. Configure webhook URL `https://<api-domain>/api/webhooks/razorpay` for `payment.captured` and `qr_code.credited`. |
 | **Meta WhatsApp Cloud API** | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANG` | Operates in `configuration-pending` mode (`CONFIGURATION_PENDING` audit trail, zero external sends). Webhook callback URL: `https://<api-domain>/api/webhooks/whatsapp`. |
 | **AI Advisor & Ad Studio** | `AI_SERVICE_URL`, optional `AI_API_KEY`, `AI_MODEL` | Runs in `deterministic-fallback` mode using DB-verified financials; all external AI calls enforce short timeouts (`2.5s–3s`) so API workers stay responsive. |
 | **Transactional Email** | `EMAIL_PROVIDER_KEY`, `EMAIL_FROM` | Returns test verification/reset tokens in non-live mode until an SMTP/API provider key is configured and sender DNS (SPF/DKIM) is verified. |

@@ -2,16 +2,19 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { GlobalRole, SubscriptionStatus, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { escapeCsvCell } from '../common/csv.util';
 import { fromPaise, toPaise } from '../common/money.util';
 import { formatInr } from '../common/search-format.util';
 import {
   IntegrationDiagnosticsService,
   IntegrationKey,
 } from '../integrations/integrations.service';
+import { QueueService } from '../queue/queue.service';
 import { RequestUser } from '../auth/auth.types';
 
 @Injectable()
@@ -20,6 +23,7 @@ export class FounderService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly integrationDiagnostics: IntegrationDiagnosticsService,
+    @Optional() private readonly queueService?: QueueService,
   ) {}
 
   async getAnalytics() {
@@ -48,94 +52,126 @@ export class FounderService {
       recentUsers,
       aiUsageAgg,
       recentAuditLogs,
-    ] = await Promise.all([
-      this.prisma.user.count({
-        where: { globalRole: GlobalRole.USER, deletedAt: null },
-      }),
-      this.prisma.organization.count({
-        where: { subscriptionStatus: SubscriptionStatus.ACTIVE },
-      }),
-      this.prisma.organization.count({
-        where: { subscriptionStatus: SubscriptionStatus.TRIAL_ACTIVE },
-      }),
-      this.prisma.organization.count({
-        where: { subscriptionStatus: SubscriptionStatus.TRIAL_EXPIRED },
-      }),
-      this.prisma.business.count({ where: { deletedAt: null } }),
-      this.prisma.store.count({ where: { deletedAt: null } }),
-      this.prisma.payment.findMany({
-        where: { subscriptionId: { not: null }, status: 'CAPTURED' },
-        select: { amount: true, paidAt: true, createdAt: true },
-      }),
-      this.prisma.payment.count({
-        where: { status: 'FAILED' },
-      }),
-      this.prisma.payment.count({
-        where: { subscriptionId: { not: null }, status: 'CAPTURED' },
-      }),
-      this.prisma.payment.count({
-        where: { method: 'DYNAMIC_UPI_QR', status: 'PENDING' },
-      }),
-      this.prisma.user.count({
-        where: { globalRole: GlobalRole.USER, deletedAt: null, createdAt: { gte: todayStart } },
-      }),
-      this.prisma.organization.count({
-        where: {
-          subscriptionStatus: SubscriptionStatus.TRIAL_ACTIVE,
-          trialEndsAt: { gte: todayStart, lte: todayEnd },
-        },
-      }),
-      this.prisma.founderApprovalRequest.count({
-        where: { status: 'PENDING' },
-      }),
-      this.prisma.founderAutomationRule.count({
-        where: { isEnabled: true },
-      }),
-      this.prisma.platformSetting.findUnique({
-        where: { key: 'AUTOMATION_GLOBAL_KILL_SWITCH' },
-      }),
-      this.prisma.notification.count({
-        where: { organizationId: null, isRead: false },
-      }),
-      this.prisma.user.findMany({
-        where: { globalRole: GlobalRole.USER, deletedAt: null },
-        orderBy: { createdAt: 'desc' },
-        take: 10,
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          status: true,
-          emailVerified: true,
-          createdAt: true,
-          lastLoginAt: true,
-          memberships: {
-            include: {
-              organization: {
-                select: {
-                  id: true,
-                  name: true,
-                  subscriptionStatus: true,
-                  trialEndsAt: true,
+      cancelledOrgs,
+      pastDueOrgs,
+      suspendedOrgs,
+      refundedPayments,
+      whatsappOutboundCount,
+      whatsappInboundCount,
+    ] = await this.prisma.withFounderContext((tx) =>
+      Promise.all([
+        tx.user.count({
+          where: { globalRole: GlobalRole.USER, deletedAt: null },
+        }),
+        tx.organization.count({
+          where: { subscriptionStatus: SubscriptionStatus.ACTIVE },
+        }),
+        tx.organization.count({
+          where: { subscriptionStatus: SubscriptionStatus.TRIAL_ACTIVE },
+        }),
+        tx.organization.count({
+          where: { subscriptionStatus: SubscriptionStatus.TRIAL_EXPIRED },
+        }),
+        tx.business.count({ where: { deletedAt: null } }),
+        tx.store.count({ where: { deletedAt: null } }),
+        tx.payment.findMany({
+          where: { subscriptionId: { not: null }, status: 'CAPTURED' },
+          select: { amount: true, paidAt: true, createdAt: true },
+        }),
+        tx.payment.count({
+          where: { status: 'FAILED' },
+        }),
+        tx.payment.count({
+          where: { subscriptionId: { not: null }, status: 'CAPTURED' },
+        }),
+        tx.payment.count({
+          where: { method: 'DYNAMIC_UPI_QR', status: 'PENDING' },
+        }),
+        tx.user.count({
+          where: { globalRole: GlobalRole.USER, deletedAt: null, createdAt: { gte: todayStart } },
+        }),
+        tx.organization.count({
+          where: {
+            subscriptionStatus: SubscriptionStatus.TRIAL_ACTIVE,
+            trialEndsAt: { gte: todayStart, lte: todayEnd },
+          },
+        }),
+        tx.founderApprovalRequest.count({
+          where: { status: 'PENDING' },
+        }),
+        tx.founderAutomationRule.count({
+          where: { isEnabled: true },
+        }),
+        tx.platformSetting.findUnique({
+          where: { key: 'AUTOMATION_GLOBAL_KILL_SWITCH' },
+        }),
+        tx.notification.count({
+          where: { organizationId: null, isRead: false },
+        }),
+        tx.user.findMany({
+          where: { globalRole: GlobalRole.USER, deletedAt: null },
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            status: true,
+            emailVerified: true,
+            createdAt: true,
+            lastLoginAt: true,
+            memberships: {
+              include: {
+                organization: {
+                  select: {
+                    id: true,
+                    name: true,
+                    subscriptionStatus: true,
+                    trialEndsAt: true,
+                  },
                 },
               },
             },
           },
-        },
-      }),
-      this.prisma.usageRecord.groupBy({
-        by: ['feature'],
-        _count: { _all: true },
-        _sum: { tokensUsed: true, estimatedCostInr: true },
-      }),
-      this.prisma.auditLog.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 15,
-        include: {
-          actor: { select: { email: true, fullName: true, globalRole: true } },
-        },
-      }),
-    ]);
+        }),
+        tx.usageRecord.groupBy({
+          by: ['feature'],
+          _count: { _all: true },
+          _sum: { tokensUsed: true, estimatedCostInr: true },
+        }),
+        tx.auditLog.findMany({
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+          include: {
+            actor: { select: { email: true, fullName: true, globalRole: true } },
+          },
+        }),
+        tx.organization.count({
+          where: { subscriptionStatus: SubscriptionStatus.CANCELLED },
+        }),
+        tx.organization.count({
+          where: {
+            subscriptionStatus: {
+              in: [SubscriptionStatus.PAST_DUE, SubscriptionStatus.PAYMENT_FAILED],
+            },
+          },
+        }),
+        tx.organization.count({
+          where: { subscriptionStatus: SubscriptionStatus.SUSPENDED },
+        }),
+        tx.payment.findMany({
+          where: { subscriptionId: { not: null }, status: 'REFUNDED' },
+          select: { amount: true },
+        }),
+        tx.whatsappMessage.count({ where: { direction: 'OUTBOUND' } }),
+        tx.whatsappMessage.count({ where: { direction: 'INBOUND' } }),
+      ]),
+    );
+
+    const refundedAmountPaise = refundedPayments.reduce(
+      (sum, p) => sum + toPaise(p.amount),
+      0,
+    );
 
     const totalCollectedPaise = capturedPayments.reduce(
       (sum, p) => sum + toPaise(p.amount),
@@ -189,6 +225,13 @@ export class FounderService {
         activeAutomationCount,
         automationKillSwitch: Boolean(killSwitchVal.enabled),
         unreadFounderNotifications,
+        cancelledSubscriptions: cancelledOrgs,
+        pastDueSubscriptions: pastDueOrgs,
+        suspendedSubscriptions: suspendedOrgs,
+        refundsCount: refundedPayments.length,
+        refundedAmountInr: fromPaise(refundedAmountPaise),
+        whatsappMessagesSent: whatsappOutboundCount,
+        whatsappMessagesInbound: whatsappInboundCount,
       },
       trialConversionRate,
       monthlyRevenueSeries,
@@ -202,9 +245,16 @@ export class FounderService {
       recentAuditLogs,
       platformHealth: {
         database: 'HEALTHY',
+        redisConfigured: Boolean(this.queueService?.isRedisConfigured()),
         razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
         aiConfigured: Boolean(process.env.AI_API_KEY),
-        emailConfigured: Boolean(process.env.EMAIL_PROVIDER_KEY),
+        emailConfigured: Boolean(
+          process.env.EMAIL_FROM &&
+            (process.env.EMAIL_PROVIDER_KEY ||
+              process.env.RESEND_API_KEY ||
+              process.env.BREVO_API_KEY ||
+              process.env.SMTP_HOST),
+        ),
         timestamp: new Date().toISOString(),
       },
     };
@@ -488,6 +538,7 @@ export class FounderService {
     organizationId: string,
     grant: boolean,
     reason: string,
+    options?: { days?: number; expiresAt?: string },
   ) {
     if (!reason?.trim()) {
       throw new BadRequestException('Audit reason is mandatory for manual access overrides');
@@ -501,7 +552,20 @@ export class FounderService {
 
     const nextStatus = grant ? SubscriptionStatus.ACTIVE : SubscriptionStatus.SUSPENDED;
     const now = new Date();
-    const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    let periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    if (grant && options?.expiresAt) {
+      const parsed = new Date(options.expiresAt);
+      if (Number.isNaN(parsed.getTime()) || parsed <= now) {
+        throw new BadRequestException('Complimentary expiry date must be in the future');
+      }
+      periodEnd = parsed;
+    } else if (grant && options?.days !== undefined) {
+      const days = Number(options.days);
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        throw new BadRequestException('Complimentary access duration must be between 1 and 3650 days');
+      }
+      periodEnd = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.organization.update({
@@ -516,10 +580,22 @@ export class FounderService {
             grantedByFounder: grant,
             currentPeriodStart: grant ? now : undefined,
             currentPeriodEnd: grant ? periodEnd : undefined,
-            notes: reason,
+            complimentaryExpiresAt: grant ? periodEnd : null,
+            notes: reason.trim(),
           },
         });
       }
+      await tx.notification.create({
+        data: {
+          organizationId,
+          type: grant ? 'COMPLIMENTARY_GRANTED' : 'SUBSCRIPTION_SUSPENDED',
+          title: grant ? 'Complimentary Access Granted' : 'Subscription Access Suspended',
+          message: grant
+            ? `Founder granted complimentary ShopGen AI All Access until ${periodEnd.toDateString()}. Reason: ${reason.trim()}`
+            : `Subscription access suspended (${reason.trim()}). Contact ShopGen AI support.`,
+          actionUrl: '/dashboard/subscription',
+        },
+      });
     });
 
     await this.auditService.log({
@@ -530,10 +606,18 @@ export class FounderService {
       entityType: 'Subscription',
       entityId: org.subscriptions[0]?.id ?? organizationId,
       beforeJson: { status: org.subscriptionStatus },
-      afterJson: { status: nextStatus, reason },
+      afterJson: {
+        status: nextStatus,
+        reason: reason.trim(),
+        complimentaryExpiresAt: grant ? periodEnd.toISOString() : null,
+      },
     });
 
-    return { organizationId, status: nextStatus };
+    return {
+      organizationId,
+      status: nextStatus,
+      complimentaryExpiresAt: grant ? periodEnd : null,
+    };
   }
 
   async getRevenueAndPayments() {
@@ -1076,6 +1160,325 @@ export class FounderService {
       item,
       database: report.database,
       checkedAt: report.timestamp,
+    };
+  }
+
+  async exportPlatformReport(
+    actorId: string,
+    type: 'subscriptions' | 'payments' | 'businesses',
+  ): Promise<{ filename: string; csv: string }> {
+    const safeType = ['subscriptions', 'payments', 'businesses'].includes(type)
+      ? type
+      : 'subscriptions';
+
+    const lines: string[] = [];
+
+    if (safeType === 'subscriptions') {
+      lines.push(
+        'Organization,Owner Email,Plan,Status,Trial Start,Trial End,Period Start,Period End,Auto Renew,Complimentary Expiry',
+      );
+      const subs = await this.listSubscriptions();
+      for (const s of subs) {
+        const ownerEmail = s.organization?.memberships?.[0]?.user?.email || '';
+        lines.push(
+          [
+            escapeCsvCell(s.organization?.name || ''),
+            escapeCsvCell(ownerEmail),
+            escapeCsvCell(`${s.plan?.name || 'All Access'} (Rs ${Number(s.plan?.priceInr || 299)})`),
+            escapeCsvCell(s.status),
+            escapeCsvCell(s.trialStartDate ? new Date(s.trialStartDate).toISOString() : ''),
+            escapeCsvCell(s.trialEndDate ? new Date(s.trialEndDate).toISOString() : ''),
+            escapeCsvCell(s.currentPeriodStart ? new Date(s.currentPeriodStart).toISOString() : ''),
+            escapeCsvCell(s.currentPeriodEnd ? new Date(s.currentPeriodEnd).toISOString() : ''),
+            escapeCsvCell(s.autoRenewEnabled ? 'YES' : 'NO'),
+            escapeCsvCell(
+              s.complimentaryExpiresAt ? new Date(s.complimentaryExpiresAt).toISOString() : '',
+            ),
+          ].join(','),
+        );
+      }
+    } else if (safeType === 'payments') {
+      lines.push('Date,Organization,Method,Order ID,Gateway Payment ID,Amount INR,Status');
+      const rev = await this.getRevenueAndPayments();
+      for (const p of rev.payments) {
+        lines.push(
+          [
+            escapeCsvCell(new Date(p.createdAt).toISOString()),
+            escapeCsvCell(p.organization?.name || ''),
+            escapeCsvCell(p.method),
+            escapeCsvCell(p.internalOrderId || p.providerOrderId || ''),
+            escapeCsvCell(p.providerPaymentId || ''),
+            escapeCsvCell(Number(p.amount).toFixed(2)),
+            escapeCsvCell(p.status),
+          ].join(','),
+        );
+      }
+    } else {
+      lines.push('Business Name,Organization,Owner Email,Subscription Status,Stores Count,Created At');
+      const res = await this.listBusinessesAndStores();
+      for (const b of res.businesses) {
+        const ownerEmail = b.organization?.memberships?.[0]?.user?.email || '';
+        lines.push(
+          [
+            escapeCsvCell(b.name),
+            escapeCsvCell(b.organization?.name || ''),
+            escapeCsvCell(ownerEmail),
+            escapeCsvCell(b.organization?.subscriptionStatus || ''),
+            escapeCsvCell((b.stores || []).length),
+            escapeCsvCell(new Date(b.createdAt).toISOString()),
+          ].join(','),
+        );
+      }
+    }
+
+    await this.auditService.log({
+      actorId,
+      actorRole: GlobalRole.FOUNDER_SUPER_ADMIN,
+      action: 'FOUNDER_REPORT_EXPORTED',
+      entityType: 'PlatformReport',
+      entityId: safeType,
+      afterJson: { reportType: safeType, rows: Math.max(0, lines.length - 1) },
+    });
+
+    return {
+      filename: `shopgen-founder-${safeType}-${new Date().toISOString().slice(0, 10)}.csv`,
+      csv: '\uFEFF' + lines.join('\n'),
+    };
+  }
+
+  async getFounderAiUsageOverview() {
+    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    const defaultLimit = Number(process.env.AI_MONTHLY_TOKEN_LIMIT) || 150000;
+
+    const [grouped, totalAgg, limitSettings] = await Promise.all([
+      this.prisma.usageRecord.groupBy({
+        by: ['organizationId', 'feature'],
+        where: { createdAt: { gte: monthStart } },
+        _sum: { tokensUsed: true, estimatedCostInr: true },
+        _count: { _all: true },
+      }),
+      this.prisma.usageRecord.aggregate({
+        where: { createdAt: { gte: monthStart } },
+        _sum: { tokensUsed: true, estimatedCostInr: true },
+        _count: { _all: true },
+      }),
+      this.prisma.platformSetting.findMany({
+        where: { key: { startsWith: 'AI_USAGE_LIMIT:' } },
+      }),
+    ]);
+
+    const orgIds = Array.from(new Set(grouped.map((g) => g.organizationId)));
+    const orgs = orgIds.length
+      ? await this.prisma.organization.findMany({
+          where: { id: { in: orgIds } },
+          select: { id: true, name: true, subscriptionStatus: true },
+        })
+      : [];
+    const orgMap = new Map(orgs.map((o) => [o.id, o]));
+    const limitMap = new Map(
+      limitSettings.map((s) => [
+        s.key.replace('AI_USAGE_LIMIT:', ''),
+        Number((s.valueJson as any)?.monthlyTokenLimit) || defaultLimit,
+      ]),
+    );
+
+    const byOrgMap = new Map<
+      string,
+      {
+        organizationId: string;
+        organizationName: string;
+        subscriptionStatus: string;
+        requests: number;
+        tokensUsed: number;
+        estimatedCostInr: number;
+        monthlyTokenLimit: number;
+      }
+    >();
+
+    for (const row of grouped) {
+      const org = orgMap.get(row.organizationId);
+      const cur = byOrgMap.get(row.organizationId) || {
+        organizationId: row.organizationId,
+        organizationName: org?.name || row.organizationId,
+        subscriptionStatus: org?.subscriptionStatus || 'UNKNOWN',
+        requests: 0,
+        tokensUsed: 0,
+        estimatedCostInr: 0,
+        monthlyTokenLimit: limitMap.get(row.organizationId) || defaultLimit,
+      };
+      cur.requests += row._count._all;
+      cur.tokensUsed += row._sum.tokensUsed || 0;
+      cur.estimatedCostInr = Number(
+        (cur.estimatedCostInr + Number(row._sum.estimatedCostInr || 0)).toFixed(4),
+      );
+      byOrgMap.set(row.organizationId, cur);
+    }
+
+    const advertisingMonitoring = await this.getFounderAdvertisingMonitoring();
+
+    return {
+      month: `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`,
+      defaultMonthlyTokenLimit: defaultLimit,
+      totalRequests: totalAgg._count._all,
+      totalTokensUsed: totalAgg._sum.tokensUsed || 0,
+      totalEstimatedCostInr: Number(totalAgg._sum.estimatedCostInr || 0),
+      organizations: Array.from(byOrgMap.values()).sort((a, b) => b.tokensUsed - a.tokensUsed),
+      advertisingMonitoring,
+    };
+  }
+
+  async getFounderAdvertisingMonitoring() {
+    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    const [
+      connectedAdAccountsCount,
+      oauthAccountsCount,
+      adAccountErrorsCount,
+      totalCampaignsCount,
+      approvedCampaignsCount,
+      campaignSyncErrorsCount,
+      adUsageGroups,
+      recentSyncErrors,
+    ] = await Promise.all([
+      this.prisma.adAccount.count({
+        where: { status: { not: 'DISCONNECTED' } },
+      }),
+      this.prisma.adAccount.count({
+        where: { providerOAuthMode: 'OAUTH', status: { not: 'DISCONNECTED' } },
+      }),
+      this.prisma.adAccount.count({
+        where: { lastError: { not: null } },
+      }),
+      this.prisma.adCampaign.count(),
+      this.prisma.adCampaign.count({
+        where: { status: { in: ['APPROVED', 'SCHEDULED', 'ACTIVE', 'PAUSED'] } },
+      }),
+      this.prisma.adCampaign.count({
+        where: { lastSyncError: { not: null } },
+      }),
+      this.prisma.usageRecord.groupBy({
+        by: ['feature'],
+        where: {
+          createdAt: { gte: monthStart },
+          feature: { in: ['AD_GENERATION', 'AD_IMAGE_GENERATION'] },
+        },
+        _count: { _all: true },
+        _sum: { tokensUsed: true, estimatedCostInr: true },
+      }),
+      this.prisma.adAccount.findMany({
+        where: { lastError: { not: null } },
+        select: {
+          id: true,
+          platform: true,
+          status: true,
+          lastError: true,
+          updatedAt: true,
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 10,
+      }),
+    ]);
+
+    let failedAdJobsCount = 0;
+    let redisConfigured = false;
+    try {
+      if (this.queueService) {
+        redisConfigured = this.queueService.isRedisConfigured();
+        const q = this.queueService.getQueue('ads-automation');
+        if (q) {
+          failedAdJobsCount = await q.getFailedCount();
+        }
+      }
+    } catch {
+      failedAdJobsCount = 0;
+    }
+
+    let adCopyGenerations = 0;
+    let adImageGenerations = 0;
+    let adAiTokens = 0;
+    let adAiCostInr = 0;
+    for (const row of adUsageGroups) {
+      adAiTokens += row._sum.tokensUsed || 0;
+      adAiCostInr += Number(row._sum.estimatedCostInr || 0);
+      if (row.feature === 'AD_GENERATION') adCopyGenerations = row._count._all;
+      if (row.feature === 'AD_IMAGE_GENERATION') adImageGenerations = row._count._all;
+    }
+
+    return {
+      month: `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`,
+      connectedAdAccountsCount,
+      oauthAccountsCount,
+      totalCampaignsCount,
+      approvedCampaignsCount,
+      adCopyGenerations,
+      adImageGenerations,
+      adAiTokens,
+      adAiCostInr: Number(adAiCostInr.toFixed(4)),
+      integrationErrorsCount: adAccountErrorsCount + campaignSyncErrorsCount,
+      failedAdJobsCount,
+      redisConfigured,
+      recentSanitizedErrors: recentSyncErrors,
+    };
+  }
+
+  async updateOrganizationAiLimit(
+    actorId: string,
+    organizationId: string,
+    monthlyTokenLimit: number,
+  ) {
+    const limit = Math.round(Number(monthlyTokenLimit));
+    if (!Number.isFinite(limit) || limit < 1000 || limit > 10000000) {
+      throw new BadRequestException('Monthly token limit must be between 1,000 and 10,000,000');
+    }
+
+    await this.prisma.platformSetting.upsert({
+      where: { key: `AI_USAGE_LIMIT:${organizationId}` },
+      update: { valueJson: { monthlyTokenLimit: limit, updatedBy: actorId } },
+      create: {
+        key: `AI_USAGE_LIMIT:${organizationId}`,
+        valueJson: { monthlyTokenLimit: limit, updatedBy: actorId },
+      },
+    });
+
+    await this.auditService.log({
+      organizationId,
+      actorId,
+      actorRole: GlobalRole.FOUNDER_SUPER_ADMIN,
+      action: 'FOUNDER_AI_LIMIT_UPDATED',
+      entityType: 'Organization',
+      entityId: organizationId,
+      afterJson: { monthlyTokenLimit: limit },
+    });
+
+    return { organizationId, monthlyTokenLimit: limit };
+  }
+
+  async getFounderEmailLogs(filters?: { status?: string; search?: string; limit?: number }) {
+    const where: any = {};
+    if (filters?.status) where.status = filters.status;
+    if (filters?.search?.trim()) {
+      const q = filters.search.trim().toLowerCase();
+      where.OR = [
+        { recipientEmail: { contains: q, mode: 'insensitive' } },
+        { subject: { contains: q, mode: 'insensitive' } },
+        { template: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [logs, grouped] = await Promise.all([
+      this.prisma.emailDeliveryLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: Math.min(150, Math.max(1, filters?.limit || 50)),
+      }),
+      this.prisma.emailDeliveryLog.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
+    ]);
+
+    return {
+      logs,
+      countsByStatus: Object.fromEntries(grouped.map((g) => [g.status, g._count._all])),
     };
   }
 }

@@ -521,6 +521,14 @@ export class ProductsService {
     const skip = (page - 1) * limit;
 
     const where: any = { organizationId: orgId, deletedAt: null };
+    if (
+      query.businessId &&
+      user.assignedBusinessId &&
+      user.tenantRole !== TenantRole.BUSINESS_OWNER &&
+      query.businessId !== user.assignedBusinessId
+    ) {
+      throw new ForbiddenException('Access restricted to your assigned business');
+    }
     if (query.businessId) where.businessId = query.businessId;
     if (user.assignedBusinessId && user.tenantRole !== TenantRole.BUSINESS_OWNER) {
       where.businessId = user.assignedBusinessId;

@@ -4,15 +4,19 @@ import { NestFactory } from '@nestjs/core';
 import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { createCompressionMiddleware } from './common/compression.middleware';
+import { GlobalExceptionFilter } from './common/global-exception.filter';
 import { createCsrfOriginMiddleware, isOriginAllowed } from './common/origin-guard.util';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  app.enableShutdownHooks();
   app.setGlobalPrefix('api');
 
   app.use(helmet());
   app.use(cookieParser());
+  app.use(createCompressionMiddleware());
   // Protect cookie-authenticated state-changing endpoints against cross-site form/CSRF requests
   app.use(createCsrfOriginMiddleware());
 
@@ -28,7 +32,7 @@ async function bootstrap() {
     credentials: true,
   });
 
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  app.useGlobalFilters(new GlobalExceptionFilter(), new PrismaExceptionFilter());
 
   app.useGlobalPipes(
     new ValidationPipe({

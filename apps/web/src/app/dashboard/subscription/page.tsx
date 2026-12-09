@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Download,
+  HelpCircle,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -15,7 +17,7 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { useDashboard } from '@/components/DashboardContext';
 import { PageHeader } from '@/components/PageHeader';
 import { MilestoneCelebration, SuccessToastBanner } from '@/components/MotionPrimitives';
-import { apiFetch, formatInr } from '@/lib/api';
+import { apiFetch, fetchAuthenticatedBlob, formatInr } from '@/lib/api';
 
 declare global {
   interface Window {
@@ -42,6 +44,9 @@ export default function SubscriptionPage() {
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
+  const [autoRenewConsent, setAutoRenewConsent] = useState(false);
+  const [creatingRecurring, setCreatingRecurring] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
   const [milestoneKey, setMilestoneKey] = useState(0);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -216,6 +221,92 @@ export default function SubscriptionPage() {
     }
   }
 
+  async function handleRecurringSubscription() {
+    setErr('');
+    setMsg('');
+    if (!consentGiven || !autoRenewConsent) {
+      setErr('Please check both explicit consent and auto-renewal authorization boxes first.');
+      return;
+    }
+    setCreatingRecurring(true);
+    try {
+      const res = await apiFetch('/billing/recurring-subscription', {
+        method: 'POST',
+        body: JSON.stringify({ consentGiven: true, autoRenewConsent: true }),
+      });
+      if (res.razorpayKeyId && res.razorpaySubscriptionId) {
+        await new Promise<void>((resolve, reject) => {
+          if (window.Razorpay) return resolve();
+          const s = document.createElement('script');
+          s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Failed to load Razorpay Checkout'));
+          document.body.appendChild(s);
+        });
+        const rzp = new window.Razorpay({
+          key: res.razorpayKeyId,
+          subscription_id: res.razorpaySubscriptionId,
+          name: 'ShopGen AI',
+          description: 'ShopGen AI All Access — ₹299/month Auto-Renew',
+          handler: async (response: any) => {
+            await apiFetch('/billing/verify-subscription', {
+              method: 'POST',
+              body: JSON.stringify({
+                razorpaySubscriptionId: response.razorpay_subscription_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
+            });
+            setMilestoneKey((k) => k + 1);
+            setMsg('Auto-renew subscription verified and activated for ₹299/month!');
+            await loadSubscription();
+            await refreshProfile();
+          },
+        });
+        rzp.open();
+      } else {
+        setMsg(`Recurring subscription ${res.razorpaySubscriptionId} staged cleanly.`);
+        await loadSubscription();
+      }
+    } catch (e: any) {
+      setErr(e?.message || 'Could not initiate Razorpay recurring subscription');
+    } finally {
+      setCreatingRecurring(false);
+    }
+  }
+
+  async function downloadReceiptPdf(paymentId: string) {
+    setErr('');
+    try {
+      const blob = await fetchAuthenticatedBlob(`/billing/payments/${paymentId}/receipt.pdf`);
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } catch (e: any) {
+      setErr(e?.message || 'Unable to download receipt PDF');
+    }
+  }
+
+  async function handleExportMyData() {
+    setExportingData(true);
+    setErr('');
+    try {
+      const data = await apiFetch('/billing/export-summary');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `shopgen-billing-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setMsg('Billing & subscription export downloaded.');
+    } catch (e: any) {
+      setErr(e?.message || 'Export failed');
+    } finally {
+      setExportingData(false);
+    }
+  }
+
   const plan = subData?.plan;
   const expiryDate = subData?.currentPeriodEnd || subData?.subscription?.currentPeriodEnd;
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
@@ -263,13 +354,22 @@ export default function SubscriptionPage() {
             )}
             {subData?.status === 'ACTIVE' && expiryDate && (
               <p className="mt-1 text-xs text-emerald-700 font-medium">
-                Active Subscription • Next Expiry Date:{' '}
+                Active Subscription{subData?.currentPeriodStart ? ` • Started ${new Date(subData.currentPeriodStart).toLocaleDateString('en-IN', { dateStyle: 'medium' })}` : ''} • Next Billing / Expiry:{' '}
                 <strong>{new Date(expiryDate).toLocaleDateString('en-IN', { dateStyle: 'medium' })}</strong>
+                {subData?.autoRenewEnabled ? ' • Auto-Renew ON' : ''}
+              </p>
+            )}
+            {subData?.lastFailureReason && (
+              <p className="mt-1 text-xs text-rose-700 font-medium">
+                Last Payment Issue: {subData.lastFailureReason}
               </p>
             )}
           </div>
-          <div className="text-3xl font-extrabold text-slate-950">
-            ₹299 <span className="text-sm font-normal text-slate-500">/ month</span>
+          <div className="text-right">
+            <div className="text-3xl font-extrabold text-slate-950">
+              ₹299 <span className="text-sm font-normal text-slate-500">/ month</span>
+            </div>
+            <div className="text-[11px] text-slate-500">{subData?.taxNote || 'INR • Taxes included'}</div>
           </div>
         </div>
 
@@ -363,19 +463,43 @@ export default function SubscriptionPage() {
                 </span>
               </label>
 
-              <button
-                type="button"
-                disabled={creatingOrder || !subData?.gatewayConfigured}
-                onClick={handleGenerateDynamicOrder}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-7 py-3.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50 transition"
-              >
-                <QrCode className="h-4 w-4" />
-                {creatingOrder
-                  ? 'Creating Order & Dynamic QR...'
-                  : activeOrder
-                    ? 'Generate New Payment Order (₹299)'
-                    : 'Subscribe Now — Generate ₹299 Dynamic UPI QR'}
-              </button>
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRenewConsent}
+                  onChange={(e) => setAutoRenewConsent(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Optional: Also authorize automatic monthly ₹299 renewal via official Razorpay Subscriptions (cancel anytime).
+                </span>
+              </label>
+
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  disabled={creatingOrder || !subData?.gatewayConfigured}
+                  onClick={handleGenerateDynamicOrder}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50 transition"
+                >
+                  <QrCode className="h-4 w-4" />
+                  {creatingOrder
+                    ? 'Creating Order & Dynamic QR...'
+                    : activeOrder
+                      ? 'Generate New Payment Order (₹299)'
+                      : 'Pay Once via ₹299 Dynamic UPI QR'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={creatingRecurring || !subData?.gatewayConfigured}
+                  onClick={handleRecurringSubscription}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-white px-5 py-3.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 transition"
+                >
+                  <CreditCard className="h-4 w-4" />
+                  {creatingRecurring ? 'Authorizing Auto-Renew...' : 'Subscribe Monthly Auto-Renew (₹299)'}
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
@@ -465,9 +589,28 @@ export default function SubscriptionPage() {
 
       {/* Payment History */}
       <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
-        <div className="p-4 border-b border-slate-100 text-sm font-bold text-slate-900">
-          Payment History
+        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-bold text-slate-900">Payment History &amp; Receipts</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={exportingData}
+              onClick={handleExportMyData}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {exportingData ? 'Exporting...' : 'Export Billing Summary'}
+            </button>
+            <a
+              href="mailto:shopgenai31@gmail.com?subject=ShopGen%20AI%20Billing%20Support"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              Billing Support
+            </a>
+          </div>
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 text-slate-500 uppercase">
             <tr>
@@ -477,12 +620,13 @@ export default function SubscriptionPage() {
               <th className="px-4 py-3">Gateway Payment ID</th>
               <th className="px-4 py-3">Amount</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3 text-right">Receipt</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {(subData?.payments || []).length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                   No subscription payments recorded yet.
                 </td>
               </tr>
@@ -509,11 +653,25 @@ export default function SubscriptionPage() {
                       {p.status}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-right">
+                    {['CAPTURED', 'REFUNDED'].includes(p.status) ? (
+                      <button
+                        type="button"
+                        onClick={() => downloadReceiptPdf(p.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <Download className="h-3 w-3" /> PDF
+                      </button>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

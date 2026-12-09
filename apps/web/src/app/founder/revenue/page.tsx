@@ -2,10 +2,10 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { Search } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { FounderShell } from '@/components/FounderShell';
 import { DynamicOrdersFeed } from '@/components/DynamicOrdersFeed';
-import { apiFetch, formatInr } from '@/lib/api';
+import { apiFetch, downloadAuthenticatedFile, formatInr } from '@/lib/api';
 
 type RevTab = 'ALL' | 'CAPTURED' | 'PENDING' | 'FAILED' | 'REFUNDED' | 'INVOICES' | 'REPORT';
 
@@ -86,14 +86,37 @@ export default function FounderRevenuePage() {
     );
   }, [invoices, search]);
 
+  async function exportRevenueCsv() {
+    setErr('');
+    try {
+      await downloadAuthenticatedFile(
+        '/founder/reports/export?type=payments',
+        `shopgen-founder-payments-${new Date().toISOString().slice(0, 10)}.csv`,
+      );
+      setMsg('Revenue & payments CSV report exported (audit logged).');
+    } catch (e: any) {
+      setErr(e?.message || 'Export failed');
+    }
+  }
+
   return (
     <FounderShell>
       <div className="space-y-5 min-w-0">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-950">Revenue &amp; Payments</h1>
-          <p className="text-xs text-slate-500">
-            Track total revenue, captured/pending/failed payments, refunds, platform invoices, and monthly reports
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-950">Revenue &amp; Payments</h1>
+            <p className="text-xs text-slate-500">
+              Track total revenue, captured/pending/failed payments, refunds, platform invoices, and monthly reports
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={exportRevenueCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-700" />
+            Export Payments CSV
+          </button>
         </div>
 
         {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-900">{msg}</div>}

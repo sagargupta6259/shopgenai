@@ -1,0 +1,13 @@
+node_modules/
+.git/
+.next/
+dist/
+.venv/
+__pycache__/
+.backups/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+uploads/

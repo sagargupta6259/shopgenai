@@ -3,8 +3,8 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  MinLength,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 
 export class RegisterDto {
@@ -25,6 +25,11 @@ export class RegisterDto {
   @MinLength(8)
   @MaxLength(128)
   password: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  confirmPassword?: string;
 
   @IsOptional()
   @IsString()
@@ -50,9 +55,28 @@ export class LoginDto {
 }
 
 export class VerifyEmailDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  token: string;
+  token?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  otp?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  businessName?: string;
+}
+
+export class ResendVerificationDto {
+  @IsEmail()
+  email: string;
 }
 
 export class ForgotPasswordDto {
@@ -61,14 +85,28 @@ export class ForgotPasswordDto {
 }
 
 export class ResetPasswordDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  token: string;
+  token?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  otp?: string;
 
   @IsString()
   @MinLength(8)
   @MaxLength(128)
   newPassword: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  confirmPassword?: string;
 }
 
 export class EnableTwoFactorDto {

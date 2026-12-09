@@ -8,8 +8,13 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "node scripts/run-all.mjs dev",
+    "start": "node scripts/run-all.mjs start",
+    "dev:ai": "\"apps/ai-service/.venv/bin/python\" -m uvicorn main:app --app-dir apps/ai-service --host 127.0.0.1 --port 8000",
     "dev:api": "npm --workspace=apps/api run start:dev",
     "dev:web": "npm --workspace=apps/web run dev",
+    "test:ai": "\"apps/ai-service/.venv/bin/python\" -m pytest apps/ai-service/tests -v",
+    "build": "npm run build:api && npm run build:web",
     "build:api": "npm --workspace=apps/api run build",
     "build:web": "npm --workspace=apps/web run build",
     "prisma:generate": "npm --workspace=apps/api run prisma:generate",

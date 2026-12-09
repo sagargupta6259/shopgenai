@@ -27,8 +27,8 @@
   4. Product CRUD, Purchase WAC inventory update, POS Sale COGS snapshot, Expense tracking & Smart Profit Tracker math consistency.
   5. Cross-tenant isolation (`Tenant A` vs `Tenant B`) and `STAFF` RBAC purchase cost/profit field restriction.
   6. Invoice PDF/image upload, OCR extraction, Reminder owner approval, AI Reply Classification & AI Business Advisor Q&A.
-  7. Trial expiration (`402 Payment Required`), missing Razorpay gateway keys (`503`), and verified ₹600/month checkout activation.
-  8. Dynamic UPI QR underpayment rejection (`400`), duplicate `providerPaymentId` rejection, expiry handling, and signed ₹600 Razorpay webhook activation (mocked gateway signature/fetch).
+  7. Trial expiration (`402 Payment Required`), missing Razorpay gateway keys (`503`), and verified ₹299/month checkout activation.
+  8. Dynamic UPI QR underpayment rejection (`400`), duplicate `providerPaymentId` rejection, expiry handling, and signed ₹299 Razorpay webhook activation (mocked gateway signature/fetch).
   9. Meta WhatsApp Cloud API config-pending mode, opt-in enforcement, template send mock, webhook challenge/HMAC validation, `wamid` deduplication, and `CLAIMS_PAID` safe handling.
   10. Cross-tenant uploaded file isolation (`403`), sale `idempotencyKey` deduplication, `STAFF` catalog-price lock, order-discount-prorated partial returns & over-return blocking (`400`), zero-stock transfer blocking (`400`), and Founder refund subscription revocation.
   11. Store Manager branch isolation (`403`), CSRF `Origin` middleware (`403`), CSV formula escaping (`=CMD|`), and unreachable AI service fallback in AI Business Advisor.
@@ -59,7 +59,7 @@ Executed against live local servers (`http://127.0.0.1:3000`, `http://127.0.0.1:
   6. Added Customer (`Ramesh Kirana`) via `/dashboard/customers`.
   7. Verified POS insufficient stock clamp in `/dashboard/sales` UI (`"Only 20 unit(s) available in stock for Sim Sugar 1kg."`), completed 5-unit UPI sale (`₹275`, stock updated `20 → 15`), verified Receipt PDF endpoint (`/api/sales/:id/receipt.pdf` → `200`, `application/pdf`), and verified `999`-unit direct API sale rejects `400`.
   8. Added `₹25` Rent expense on `/dashboard/expenses` and verified Daily Profit (`revenue: 275, cogs: 210, grossProfit: 65, expenses: 25, netProfit: 40`) matches `/dashboard/reports`.
-  9. Verified `/dashboard/subscription` shows ₹600/month plan, `TRIAL_ACTIVE`, and honest `Payment Gateway Configuration Required` notice (generate button disabled without fake checkout).
+  9. Verified `/dashboard/subscription` shows ₹299/month plan, `TRIAL_ACTIVE`, and honest `Payment Gateway Configuration Required` notice (generate button disabled without fake checkout).
   10. Expired the synthetic test org's trial (`organization.trialEndsAt` + `subscription.trialEndDate` set to yesterday) and verified `/dashboard/products` shows `Subscription Required (TRIAL_EXPIRED)` while `/dashboard/subscription` and `/dashboard/settings` remain accessible.
   11. Verified `/founder/login` rejects customer credentials (`Invalid Founder credentials`) while synthetic Founder lands on `/founder/dashboard` (`Command Overview`), with `0` console errors and `0` leftover `@shopgenai.test` rows.
 

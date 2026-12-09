@@ -5,3 +5,6 @@ python-multipart==0.0.20
 httpx==0.28.1
 pypdf==5.3.1
 pillow==11.1.0
+rapidocr-onnxruntime==1.2.3
+pypdfium2==5.15.2
+pytest==9.2.0

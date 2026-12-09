@@ -51,6 +51,44 @@ export class StorageService {
     );
   }
 
+  validateFileSignature(ext: string, buffer: Buffer): void {
+    if (ext === '.pdf') {
+      if (buffer.length < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        throw new BadRequestException('Invalid PDF file signature');
+      }
+      return;
+    }
+    if (ext === '.png') {
+      const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      if (buffer.length < 8 || !buffer.subarray(0, 8).equals(pngMagic)) {
+        throw new BadRequestException('Invalid PNG image file signature');
+      }
+      return;
+    }
+    if (ext === '.jpg' || ext === '.jpeg') {
+      if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+        throw new BadRequestException('Invalid JPEG image file signature');
+      }
+      return;
+    }
+    if (ext === '.webp') {
+      if (
+        buffer.length < 12 ||
+        buffer.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+        buffer.subarray(8, 12).toString('ascii') !== 'WEBP'
+      ) {
+        throw new BadRequestException('Invalid WebP image file signature');
+      }
+      return;
+    }
+    if (ext === '.txt' || ext === '.csv') {
+      const sample = buffer.subarray(0, Math.min(buffer.length, 4096));
+      if (sample.includes(0x00)) {
+        throw new BadRequestException('Binary content is not allowed in text/CSV uploads');
+      }
+    }
+  }
+
   async saveFile(
     folder: string,
     originalName: string,
@@ -76,6 +114,8 @@ export class StorageService {
         `Unsupported file extension (${safeExt}). Allowed: ${Array.from(ALLOWED_UPLOAD_EXTENSIONS).join(', ')}`,
       );
     }
+
+    this.validateFileSignature(safeExt, buffer);
 
     const key = `${safeFolder}/${Date.now()}-${generateSecureToken(8)}${safeExt}`;
 

@@ -16,22 +16,30 @@ export async function notifyFounders(
   input: FounderNotificationInput,
 ): Promise<void> {
   try {
-    const founders = await prisma.user.findMany({
-      where: { globalRole: GlobalRole.FOUNDER_SUPER_ADMIN, deletedAt: null },
-      select: { id: true },
-    });
-    if (founders.length === 0) return;
+    const run = async (db: Pick<PrismaService, 'user' | 'notification'>) => {
+      const founders = await db.user.findMany({
+        where: { globalRole: GlobalRole.FOUNDER_SUPER_ADMIN, deletedAt: null },
+        select: { id: true },
+      });
+      if (founders.length === 0) return;
 
-    await prisma.notification.createMany({
-      data: founders.map((f) => ({
-        organizationId: null,
-        userId: f.id,
-        type: input.type,
-        title: input.title,
-        message: input.message,
-        actionUrl: input.actionUrl || '/founder/dashboard',
-      })),
-    });
+      await db.notification.createMany({
+        data: founders.map((f) => ({
+          organizationId: null,
+          userId: f.id,
+          type: input.type,
+          title: input.title,
+          message: input.message,
+          actionUrl: input.actionUrl || '/founder/dashboard',
+        })),
+      });
+    };
+
+    if (typeof prisma.withFounderContext === 'function') {
+      await prisma.withFounderContext(async (tx) => run(tx as any));
+    } else {
+      await run(prisma);
+    }
   } catch {
     // Non-blocking platform alert helper; core transaction should not fail on notification error
   }

@@ -16,6 +16,7 @@ import {
   ForgotPasswordDto,
   LoginDto,
   RegisterDto,
+  ResendVerificationDto,
   ResetPasswordDto,
   VerifyEmailDto,
 } from './dto/auth.dto';
@@ -42,7 +43,7 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService) { }
 
   @Post('register')
   @Throttle({ default: { limit: 20, ttl: 60000 } })
@@ -51,13 +52,21 @@ export class AuthController {
   }
 
   @Post('verify-email')
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @HttpCode(200)
   verifyEmail(@Body() dto: VerifyEmailDto) {
-    return this.authService.verifyEmail(dto.token);
+    return this.authService.verifyEmail(dto);
+  }
+
+  @Post('resend-verification')
+  @Throttle({ default: { limit: 8, ttl: 60000 } })
+  @HttpCode(200)
+  resendVerification(@Body() dto: ResendVerificationDto) {
+    return this.authService.resendVerificationOtp(dto.email);
   }
 
   @Post('login')
-  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Throttle({ default: { limit: 35, ttl: 60000 } })
   @HttpCode(200)
   async login(
     @Body() dto: LoginDto,

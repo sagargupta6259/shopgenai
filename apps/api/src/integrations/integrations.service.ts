@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsappService } from '../invoices/whatsapp.service';
+import { EmailService } from '../email/email.service';
 
 export type IntegrationStatus =
   | 'Connected'
@@ -58,6 +59,7 @@ export class IntegrationDiagnosticsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly whatsappService: WhatsappService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   private sanitizeError(err: unknown): string {
@@ -288,7 +290,21 @@ export class IntegrationDiagnosticsService {
     // 5. LLM AI API (Python Microservice + OpenAI/LLM key)
     const aiServiceUrl = process.env.AI_SERVICE_URL?.trim() || 'http://localhost:8000';
     const aiApiKey = process.env.AI_API_KEY?.trim() || '';
-    const aiModel = process.env.AI_MODEL?.trim() || 'gpt-4o-mini';
+    const aiProvider =
+      process.env.AI_PROVIDER?.trim().toLowerCase() ||
+      (aiApiKey.startsWith('AIza') || (process.env.AI_MODEL || '').toLowerCase().startsWith('gemini')
+        ? 'gemini'
+        : aiApiKey.startsWith('sk-ant-') || (process.env.AI_MODEL || '').toLowerCase().startsWith('claude')
+          ? 'anthropic'
+          : 'openai');
+    const aiModel =
+      process.env.AI_MODEL?.trim() ||
+      (aiProvider === 'gemini'
+        ? 'gemini-2.0-flash'
+        : aiProvider === 'anthropic'
+          ? 'claude-3-5-haiku-latest'
+          : 'gpt-4o-mini');
+    const aiBaseUrl = process.env.AI_API_BASE_URL?.trim().replace(/\/$/, '') || '';
     const aiHealthCheck = await this.safeJsonFetch(`${aiServiceUrl}/health`, {}, 1500);
     const microserviceOnline = aiHealthCheck.ok && aiHealthCheck.data?.status === 'ok';
     const pythonHasLlm = Boolean(aiHealthCheck.data?.llmConfigured);
@@ -307,7 +323,7 @@ export class IntegrationDiagnosticsService {
         liveCheckPerformed: true,
         liveCheckOk: false,
         latencyMs: aiHealthCheck.latencyMs,
-        details: { microserviceUrl: aiServiceUrl, model: aiModel, llmKeySetInApi: Boolean(aiApiKey) },
+        details: { microserviceUrl: aiServiceUrl, provider: aiProvider, model: aiModel, llmKeySetInApi: Boolean(aiApiKey) },
       };
     } else if (!aiApiKey) {
       llmAiApi = {
@@ -322,7 +338,7 @@ export class IntegrationDiagnosticsService {
         liveCheckPerformed: true,
         liveCheckOk: true,
         latencyMs: aiHealthCheck.latencyMs,
-        details: { microserviceUrl: aiServiceUrl, model: aiModel, pythonLlmConfigured: pythonHasLlm },
+        details: { microserviceUrl: aiServiceUrl, provider: aiProvider, model: aiModel, pythonLlmConfigured: pythonHasLlm },
       };
     } else if (!pythonHasLlm) {
       llmAiApi = {
@@ -337,18 +353,31 @@ export class IntegrationDiagnosticsService {
         liveCheckPerformed: true,
         liveCheckOk: false,
         latencyMs: aiHealthCheck.latencyMs,
-        details: { microserviceUrl: aiServiceUrl, model: aiModel, pythonLlmConfigured: pythonHasLlm },
+        details: { microserviceUrl: aiServiceUrl, provider: aiProvider, model: aiModel, pythonLlmConfigured: pythonHasLlm },
       };
     } else {
       let status: IntegrationStatus = 'Connected';
-      let summary = `Python AI microservice online (${aiHealthCheck.latencyMs}ms) with live LLM key configured (${aiModel}).`;
+      let summary = `Python AI microservice online (${aiHealthCheck.latencyMs}ms) with live LLM key configured (${aiProvider}/${aiModel}).`;
       let liveCheckOk: boolean | null = true;
       let latencyMs = aiHealthCheck.latencyMs;
 
       if (shouldProbe('llmAiApi')) {
+        const probeUrl =
+          aiProvider === 'gemini'
+            ? `${aiBaseUrl || 'https://generativelanguage.googleapis.com/v1beta'}/models`
+            : aiProvider === 'anthropic'
+              ? `${aiBaseUrl || 'https://api.anthropic.com/v1'}/models`
+              : `${aiBaseUrl || 'https://api.openai.com/v1'}/models`;
+        const probeHeaders: Record<string, string> =
+          aiProvider === 'gemini'
+            ? { 'x-goog-api-key': aiApiKey }
+            : aiProvider === 'anthropic'
+              ? { 'x-api-key': aiApiKey, 'anthropic-version': '2023-06-01' }
+              : { Authorization: `Bearer ${aiApiKey}` };
+
         const llmProbe = await this.safeJsonFetch(
-          'https://api.openai.com/v1/models',
-          { headers: { Authorization: `Bearer ${aiApiKey}` } },
+          probeUrl,
+          { headers: probeHeaders },
           3000,
         );
         latencyMs = llmProbe.latencyMs;
@@ -357,7 +386,7 @@ export class IntegrationDiagnosticsService {
           status = 'Connection Failed';
           summary = `LLM upstream API key check failed (${llmProbe.error || `HTTP ${llmProbe.status}`}).`;
         } else {
-          summary = `Verified live LLM API credentials (${aiModel}) and healthy AI microservice.`;
+          summary = `Verified live LLM API credentials (${aiProvider}/${aiModel}) and healthy AI microservice.`;
         }
       }
 
@@ -373,31 +402,37 @@ export class IntegrationDiagnosticsService {
         liveCheckPerformed: true,
         liveCheckOk,
         latencyMs,
-        details: { microserviceUrl: aiServiceUrl, model: aiModel, pythonLlmConfigured: pythonHasLlm },
+        details: { microserviceUrl: aiServiceUrl, provider: aiProvider, model: aiModel, pythonLlmConfigured: pythonHasLlm },
       };
     }
 
     // 6. Email Provider
-    const emailKey = process.env.EMAIL_PROVIDER_KEY?.trim() || '';
+    const emailKey =
+      process.env.EMAIL_PROVIDER_KEY?.trim() ||
+      process.env.RESEND_API_KEY?.trim() ||
+      process.env.BREVO_API_KEY?.trim() ||
+      '';
+    const smtpHost = process.env.SMTP_HOST?.trim() || '';
     const emailFrom = process.env.EMAIL_FROM?.trim() || '';
+    const emailProviderExplicit = (process.env.EMAIL_PROVIDER?.trim() || '').toLowerCase();
     const emailMissing: string[] = [];
-    if (!emailKey) emailMissing.push('EMAIL_PROVIDER_KEY');
+    if (!emailKey && !smtpHost) emailMissing.push('EMAIL_PROVIDER_KEY');
     if (!emailFrom) emailMissing.push('EMAIL_FROM');
 
     let emailProvider: IntegrationDiagnosticItem;
-    if (!emailKey) {
+    if (!emailKey && !smtpHost) {
       emailProvider = {
         key: 'emailProvider',
         name: 'Email Provider',
         status: 'Not Configured',
         configured: false,
-        mode: 'token-preview-fallback',
-        summary: 'EMAIL_PROVIDER_KEY is not set. Verification and password reset tokens are returned in API response for local QA testing.',
+        mode: 'unconfigured',
+        summary: 'No transactional email provider configured (set EMAIL_PROVIDER_KEY for Resend/Brevo or SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS + EMAIL_FROM).',
         missingFields: emailMissing,
         lastCheckedAt: nowIso,
         liveCheckPerformed: false,
         liveCheckOk: null,
-        details: { emailFrom: emailFrom || null, supportedTransport: 'Resend HTTP API (re_*)' },
+        details: { emailFrom: emailFrom || null, supportedTransports: 'Resend, Brevo, SMTP (SES/Custom)' },
       };
     } else if (!emailFrom) {
       emailProvider = {
@@ -406,18 +441,25 @@ export class IntegrationDiagnosticsService {
         status: 'Partially Configured',
         configured: false,
         mode: 'missing-sender-address',
-        summary: 'EMAIL_PROVIDER_KEY is present, but EMAIL_FROM sender address is empty.',
+        summary: 'Email provider credentials are present, but EMAIL_FROM sender address is empty.',
         missingFields: ['EMAIL_FROM'],
         lastCheckedAt: nowIso,
         liveCheckPerformed: false,
         liveCheckOk: null,
       };
     } else {
-      const isResendKey = emailKey.startsWith('re_');
-      let status: IntegrationStatus = isResendKey ? 'Connected' : 'Partially Configured';
+      const isResendKey = emailKey.startsWith('re_') || emailProviderExplicit === 'resend';
+      const isBrevo = emailProviderExplicit === 'brevo' && Boolean(emailKey);
+      const isSmtp = Boolean(smtpHost);
+      let status: IntegrationStatus =
+        isResendKey || isBrevo || isSmtp ? 'Connected' : 'Partially Configured';
       let summary = isResendKey
         ? `Resend transactional email transport configured from ${emailFrom}.`
-        : 'EMAIL_PROVIDER_KEY set, but non-Resend provider SMTP SDK is not wired (use Resend key starting with re_ or add SMTP transport).';
+        : isBrevo
+          ? `Brevo transactional email transport configured from ${emailFrom}.`
+          : isSmtp
+            ? `SMTP transactional email transport configured (${smtpHost}) from ${emailFrom}.`
+            : 'EMAIL_PROVIDER_KEY set, but provider type unclear (set EMAIL_PROVIDER=brevo/resend or configure SMTP_HOST).';
       let liveCheckPerformed = false;
       let liveCheckOk: boolean | null = null;
       let latencyMs: number | null = null;
@@ -689,11 +731,18 @@ export class IntegrationDiagnosticsService {
     subject: string;
     html: string;
     text: string;
-  }): Promise<{ sent: boolean; provider: string; error?: string }> {
+    template?: string;
+    organizationId?: string | null;
+    userId?: string | null;
+  }): Promise<{ sent: boolean; provider: string; error?: string; status?: string; logId?: string }> {
+    if (this.emailService) {
+      return this.emailService.sendEmail(input);
+    }
+
     const apiKey = process.env.EMAIL_PROVIDER_KEY?.trim() || '';
     const from = process.env.EMAIL_FROM?.trim() || '';
     if (!apiKey || !from || !apiKey.startsWith('re_')) {
-      return { sent: false, provider: 'preview-fallback' };
+      return { sent: false, provider: 'unconfigured', status: 'CONFIG_PENDING' };
     }
 
     const res = await this.safeJsonFetch(
@@ -718,9 +767,9 @@ export class IntegrationDiagnosticsService {
     if (!res.ok) {
       const msg = res.data?.message || res.error || `HTTP ${res.status}`;
       this.logger.warn(`Transactional email failed to ${input.to}: ${msg}`);
-      return { sent: false, provider: 'resend', error: String(msg) };
+      return { sent: false, provider: 'resend', error: String(msg), status: 'FAILED' };
     }
 
-    return { sent: true, provider: 'resend' };
+    return { sent: true, provider: 'resend', status: 'SENT' };
   }
 }

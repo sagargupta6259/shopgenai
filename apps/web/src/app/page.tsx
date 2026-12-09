@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import gsap from 'gsap';
@@ -20,12 +21,16 @@ import {
   Store,
   TrendingUp,
 } from 'lucide-react';
-import { HeroAiCoreScene } from '@/components/HeroAiCoreScene';
 import { PublicFooter, PublicNavbar } from '@/components/PublicLayout';
 import { SectionCanvasBackdrop } from '@/components/SectionCanvasBackdrop';
 import { TeamShowcaseSection } from '@/components/TeamShowcaseSection';
 import { Tilt3DCard } from '@/components/Tilt3DCard';
 import { useI18n } from '@/lib/i18n';
+
+const HeroAiCoreScene = dynamic(
+  () => import('@/components/HeroAiCoreScene').then((m) => m.HeroAiCoreScene),
+  { ssr: false },
+);
 
 const fadeUp = {
   initial: { opacity: 0, y: 18 },

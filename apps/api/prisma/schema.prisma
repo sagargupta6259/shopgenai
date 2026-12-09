@@ -35,6 +35,7 @@ enum SubscriptionStatus {
   ACTIVE
   PAYMENT_PENDING
   PAYMENT_FAILED
+  PAST_DUE
   CANCELLED
   EXPIRED
   SUSPENDED
@@ -54,6 +55,7 @@ enum InvoiceStatus {
   OVERDUE
   PAID
   DISPUTED
+  CANCELLED
 }
 
 enum MovementType {
@@ -70,6 +72,10 @@ enum ReplyClass {
   CLAIMS_PAID
   DISPUTE
   NEED_TIME
+  PARTIAL_PAYMENT
+  PAYMENT_LINK_REQUESTED
+  OPT_OUT
+  GENERAL_QUESTION
   OTHER
 }
 
@@ -84,8 +90,13 @@ enum CampaignStatus {
   DRAFT
   PENDING_APPROVAL
   APPROVED
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  COMPLETED
   REJECTED
   READY_FOR_PUBLISH
+  FAILED
 }
 
 model User {
@@ -102,6 +113,7 @@ model User {
   preferredLang       String              @default("en")
   twoFactorEnabled    Boolean             @default(false)
   twoFactorSecret     String?
+  passwordChangedAt   DateTime?
   lastLoginAt         DateTime?
   deletedAt           DateTime?
   createdAt           DateTime            @default(now())
@@ -125,6 +137,12 @@ model EmailVerification {
   id           String    @id @default(uuid()) @db.Uuid
   userId       String    @db.Uuid
   tokenHash    String    @unique
+  otpHash      String?
+  otpExpiresAt DateTime?
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(5)
+  lastSentAt   DateTime?
+  lockedUntil  DateTime?
   businessName String?
   expiresAt    DateTime
   usedAt       DateTime?
@@ -133,21 +151,59 @@ model EmailVerification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([otpHash])
   @@map("email_verifications")
 }
 
 model PasswordReset {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @db.Uuid
-  tokenHash String    @unique
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  tokenHash   String    @unique
+  otpHash     String?
+  otpExpiresAt DateTime?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  lastSentAt  DateTime?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([otpHash])
   @@map("password_resets")
+}
+
+model EmailDeliveryLog {
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String?   @db.Uuid
+  userId            String?   @db.Uuid
+  recipientEmail    String
+  senderEmail       String?
+  replyTo           String?
+  provider          String
+  template          String
+  subject           String
+  status            String    @default("QUEUED")
+  providerMessageId String?
+  attempts          Int       @default(0)
+  lastError         String?
+  bounceReason      String?
+  bouncedAt         DateTime?
+  deliveredAt       DateTime?
+  sentAt            DateTime?
+  metadataJson      Json?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([recipientEmail])
+  @@index([status])
+  @@index([providerMessageId])
+  @@index([createdAt])
+  @@map("email_delivery_logs")
 }
 
 model RefreshToken {
@@ -229,6 +285,7 @@ model Organization {
   automationRules    AutomationRule[]
   aiConversations    AiConversation[]
   notifications      Notification[]
+  whatsappAccounts   WhatsappAccount[]
   whatsappMessages   WhatsappMessage[]
   uploadedFiles      UploadedFile[]
 
@@ -266,28 +323,35 @@ model Business {
   gstin          String?
   currency       String       @default("INR")
   defaultLang    String       @default("en")
-  phone          String?
-  email          String?
-  address        String?
-  deletedAt      DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  phone                       String?
+  email                       String?
+  address                     String?
+  merchantUpiId               String?
+  merchantPayeeName           String?
+  encryptedRazorpayKeyId      String?
+  encryptedRazorpayKeySecret  String?
+  encryptedRazorpayWebhookSec String?
+  paymentProviderMode         String       @default("NOT_CONFIGURED")
+  deletedAt                   DateTime?
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
 
-  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  stores          Store[]
-  memberships     Membership[]
-  categories      Category[]
-  suppliers       Supplier[]
-  products        Product[]
-  purchases       Purchase[]
-  sales           Sale[]
-  returns         Return[]
-  expenses        Expense[]
-  dailySummaries  DailySummary[]
-  customers       Customer[]
-  invoices        Invoice[]
-  payments        Payment[]
-  adAccounts      AdAccount[]
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stores           Store[]
+  memberships      Membership[]
+  categories       Category[]
+  suppliers        Supplier[]
+  products         Product[]
+  purchases        Purchase[]
+  sales            Sale[]
+  returns          Return[]
+  expenses         Expense[]
+  dailySummaries   DailySummary[]
+  customers        Customer[]
+  invoices         Invoice[]
+  payments         Payment[]
+  whatsappAccount  WhatsappAccount?
+  adAccounts       AdAccount[]
   adCampaigns     AdCampaign[]
   automationRules AutomationRule[]
   aiConversations AiConversation[]
@@ -469,6 +533,7 @@ model Purchase {
   @@index([businessId])
   @@index([storeId])
   @@index([purchaseDate])
+  @@index([organizationId, purchaseDate])
   @@map("purchases")
 }
 
@@ -537,6 +602,7 @@ model InventoryMovement {
   @@index([organizationId])
   @@index([storeId, productId])
   @@index([createdAt])
+  @@index([organizationId, createdAt])
   @@map("inventory_movements")
 }
 
@@ -572,6 +638,7 @@ model Customer {
   address            String?
   gstin              String?
   whatsappOptIn      Boolean   @default(true)
+  whatsappOptOutAt   DateTime?
   outstandingBalance Decimal   @default(0) @db.Decimal(14, 2)
   totalSpent         Decimal   @default(0) @db.Decimal(14, 2)
   orderCount         Int       @default(0)
@@ -634,6 +701,9 @@ model Sale {
   @@index([organizationId])
   @@index([storeId])
   @@index([saleDate])
+  @@index([organizationId, saleDate])
+  @@index([organizationId, businessId, saleDate])
+  @@index([organizationId, storeId, saleDate])
   @@map("sales")
 }
 
@@ -683,6 +753,8 @@ model Return {
 
   @@index([organizationId])
   @@index([saleId])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, storeId, createdAt])
   @@map("returns")
 }
 
@@ -706,6 +778,8 @@ model Expense {
   @@index([organizationId])
   @@index([storeId])
   @@index([expenseDate])
+  @@index([organizationId, expenseDate])
+  @@index([organizationId, storeId, expenseDate])
   @@map("expenses")
 }
 
@@ -732,6 +806,7 @@ model DailySummary {
 
   @@unique([storeId, summaryDate])
   @@index([organizationId])
+  @@index([organizationId, summaryDate])
   @@map("daily_summaries")
 }
 
@@ -749,8 +824,12 @@ model Invoice {
   ocrConfidence    Decimal?      @db.Decimal(5, 2)
   ocrExtractedJson Json?
   fileUrl          String?
+  paymentLinkUrl   String?
+  paymentLinkId    String?
+  paymentLinkStatus String?      @default("NONE")
   confirmedByOwner Boolean       @default(false)
   remindersPaused  Boolean       @default(false)
+  cancelledAt      DateTime?
   notes            String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
@@ -766,6 +845,8 @@ model Invoice {
   @@index([organizationId])
   @@index([status])
   @@index([dueDate])
+  @@index([organizationId, status, dueDate])
+  @@index([organizationId, customerId])
   @@map("invoices")
 }
 
@@ -790,6 +871,9 @@ model Payment {
   expiresAt         DateTime?
   status            String    @default("PENDING")
   paidAt            DateTime?
+  refundedAt        DateTime?
+  refundReason      String?
+  receiptNumber     String?
   notes             String?
   createdAt         DateTime  @default(now())
 
@@ -803,31 +887,40 @@ model Payment {
   @@index([subscriptionId])
   @@index([providerOrderId])
   @@index([status])
+  @@index([organizationId, status, createdAt])
   @@map("payments")
 }
 
 model PaymentReminder {
-  id                String      @id @default(uuid()) @db.Uuid
-  organizationId    String      @db.Uuid
-  invoiceId         String      @db.Uuid
-  customerId        String?     @db.Uuid
-  channel           String
-  templateName      String
-  messageBody       String
-  scheduledFor      DateTime?
-  sentAt            DateTime?
-  deliveredAt       DateTime?
-  readAt            DateTime?
-  status            String      @default("DRAFT")
-  deliveryStatus    String?
-  externalMessageId String?     @unique
-  errorMessage      String?
-  ownerApproved     Boolean     @default(false)
-  replyText         String?
-  replyClass        ReplyClass?
-  promiseDate       DateTime?
-  aiAction          String?
-  createdAt         DateTime    @default(now())
+  id                  String      @id @default(uuid()) @db.Uuid
+  organizationId      String      @db.Uuid
+  businessId          String?     @db.Uuid
+  invoiceId           String      @db.Uuid
+  customerId          String?     @db.Uuid
+  channel             String
+  templateName        String
+  messageBody         String
+  scheduledFor        DateTime?
+  sentAt              DateTime?
+  deliveredAt         DateTime?
+  readAt              DateTime?
+  cancelledAt         DateTime?
+  status              String      @default("DRAFT")
+  deliveryStatus      String?
+  externalMessageId   String?     @unique
+  errorMessage        String?
+  retryCount          Int         @default(0)
+  maxRetries          Int         @default(4)
+  scheduleRule        String?
+  paymentLinkIncluded String?
+  ownerApproved       Boolean     @default(false)
+  replyText           String?
+  replyClass          ReplyClass?
+  replyConfidence     Decimal?    @db.Decimal(4, 3)
+  needsHumanReview    Boolean     @default(false)
+  promiseDate         DateTime?
+  aiAction            String?
+  createdAt           DateTime    @default(now())
 
   organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   invoice          Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
@@ -837,6 +930,38 @@ model PaymentReminder {
   @@index([organizationId])
   @@index([invoiceId])
   @@map("payment_reminders")
+}
+
+model WhatsappAccount {
+  id                           String    @id @default(uuid()) @db.Uuid
+  organizationId               String    @db.Uuid
+  businessId                   String    @unique @db.Uuid
+  provider                     String    @default("META_WHATSAPP_CLOUD_API")
+  connectionMode               String    @default("MANUAL")
+  status                       String    @default("DISCONNECTED")
+  metaAppId                    String?
+  wabaId                       String?
+  phoneNumberId                String?
+  displayPhoneNumber           String?
+  verifiedName                 String?
+  encryptedAccessToken         String?
+  encryptedAppSecret           String?
+  encryptedWebhookVerifyToken  String?
+  defaultTemplateName          String    @default("payment_reminder_v1")
+  defaultTemplateLang          String    @default("en_US")
+  lastVerifiedAt               DateTime?
+  lastWebhookAt                DateTime?
+  lastError                    String?
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  business     Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([phoneNumberId])
+  @@index([wabaId])
+  @@map("whatsapp_accounts")
 }
 
 model WhatsappMessage {
@@ -886,16 +1011,26 @@ model WhatsappWebhookEvent {
 }
 
 model AdAccount {
-  id                String     @id @default(uuid()) @db.Uuid
-  organizationId    String     @db.Uuid
-  businessId        String     @db.Uuid
-  platform          AdPlatform
-  accountName       String
-  externalAccountId String?
-  encryptedToken    String?
-  status            String     @default("PENDING_APPROVAL")
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  id                     String     @id @default(uuid()) @db.Uuid
+  organizationId         String     @db.Uuid
+  businessId             String     @db.Uuid
+  platform               AdPlatform
+  accountName            String
+  externalAccountId      String?
+  encryptedToken         String?
+  encryptedRefreshToken  String?
+  providerOAuthMode      String     @default("MANUAL")
+  tokenExpiresAt         DateTime?
+  scopes                 String?
+  permissionStatus       String     @default("PENDING_REVIEW")
+  pagesJson              Json?
+  instagramAccountsJson  Json?
+  adAccountsJson         Json?
+  lastSyncedAt           DateTime?
+  lastError              String?
+  status                 String     @default("PENDING_APPROVAL")
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   business     Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -906,25 +1041,40 @@ model AdAccount {
 }
 
 model AdCampaign {
-  id             String         @id @default(uuid()) @db.Uuid
-  organizationId String         @db.Uuid
-  businessId     String         @db.Uuid
-  storeId        String?        @db.Uuid
-  adAccountId    String?        @db.Uuid
-  productId      String?        @db.Uuid
-  name           String
-  platform       AdPlatform
-  objective      String
-  targetAudience String
-  language       String         @default("en")
-  dailyBudget    Decimal        @db.Decimal(14, 2)
-  totalBudget    Decimal        @db.Decimal(14, 2)
-  status         CampaignStatus @default(DRAFT)
-  approvedById   String?        @db.Uuid
-  approvedAt     DateTime?
-  notes          String?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id                    String         @id @default(uuid()) @db.Uuid
+  organizationId        String         @db.Uuid
+  businessId            String         @db.Uuid
+  storeId               String?        @db.Uuid
+  adAccountId           String?        @db.Uuid
+  productId             String?        @db.Uuid
+  name                  String
+  platform              AdPlatform
+  objective             String
+  targetAudience        String
+  targetLocation        String?
+  language              String         @default("en")
+  dailyBudget           Decimal        @db.Decimal(14, 2)
+  totalBudget           Decimal        @db.Decimal(14, 2)
+  authorizedDailyBudget Decimal?       @db.Decimal(14, 2)
+  authorizedTotalBudget Decimal?       @db.Decimal(14, 2)
+  spendingLimitCap      Decimal?       @db.Decimal(14, 2)
+  startDate             DateTime?
+  endDate               DateTime?
+  landingUrl            String?
+  keywordsJson          Json?
+  publishIdempotencyKey String?        @unique
+  externalCampaignId    String?
+  externalStatus        String?
+  publishRequestedAt    DateTime?
+  publishedAt           DateTime?
+  budgetAuthorizedAt    DateTime?
+  lastSyncError         String?
+  status                CampaignStatus @default(DRAFT)
+  approvedById          String?        @db.Uuid
+  approvedAt            DateTime?
+  notes                 String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   business     Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -940,18 +1090,27 @@ model AdCampaign {
 }
 
 model AdCreative {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @db.Uuid
-  campaignId     String   @db.Uuid
-  headline       String
-  caption        String
-  cta            String
-  imagePrompt    String?
-  imageUrl       String?
-  variationIndex Int      @default(1)
-  language       String   @default("en")
-  status         String   @default("DRAFT")
-  createdAt      DateTime @default(now())
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @db.Uuid
+  campaignId       String   @db.Uuid
+  headline         String
+  caption          String
+  cta              String
+  imagePrompt      String?
+  imageUrl         String?
+  uploadedPhotoUrl String?
+  logoUrl          String?
+  brandColor       String?
+  aspectRatio      String   @default("1:1")
+  dimensions       String   @default("1080x1080")
+  formatType       String   @default("SOCIAL_POST")
+  imageSource      String   @default("TEMPLATE")
+  hashtagsJson     Json?
+  posterConcept    String?
+  variationIndex   Int      @default(1)
+  language         String   @default("en")
+  status           String   @default("DRAFT")
+  createdAt        DateTime @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campaign     AdCampaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
@@ -969,6 +1128,7 @@ model AdMetric {
   metricDate        DateTime @db.Date
   spend             Decimal  @db.Decimal(14, 2)
   impressions       Int      @default(0)
+  reach             Int      @default(0)
   clicks            Int      @default(0)
   conversions       Int      @default(0)
   attributedRevenue Decimal  @default(0) @db.Decimal(14, 2)
@@ -993,7 +1153,13 @@ model Subscription {
   currentPeriodEnd       DateTime?
   razorpayOrderId        String?
   razorpaySubscriptionId String?
+  razorpayPlanId         String?
   razorpayPaymentId      String?
+  autoRenewEnabled       Boolean            @default(false)
+  nextBillingAt          DateTime?
+  lastFailureReason      String?
+  lastFailureAt          DateTime?
+  complimentaryExpiresAt DateTime?
   consentGiven           Boolean            @default(false)
   consentAt              DateTime?
   cancelledAt            DateTime?
@@ -1026,6 +1192,8 @@ model UsageRecord {
 
   @@index([organizationId])
   @@index([createdAt])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, feature, createdAt])
   @@map("usage_records")
 }
 
@@ -1048,6 +1216,7 @@ model AuditLog {
   @@index([organizationId])
   @@index([actorId])
   @@index([createdAt])
+  @@index([organizationId, createdAt])
   @@map("audit_logs")
 }
 
@@ -1111,6 +1280,7 @@ model Notification {
 
   @@index([organizationId])
   @@index([userId])
+  @@index([organizationId, isRead, createdAt])
   @@map("notifications")
 }
 

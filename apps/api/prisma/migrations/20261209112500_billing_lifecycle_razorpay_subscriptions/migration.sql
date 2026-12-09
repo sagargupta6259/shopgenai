@@ -1,0 +1,15 @@
+-- AlterEnum
+ALTER TYPE "SubscriptionStatus" ADD VALUE IF NOT EXISTS 'PAST_DUE';
+
+-- AlterTable
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "receiptNumber" TEXT,
+ADD COLUMN IF NOT EXISTS "refundReason" TEXT,
+ADD COLUMN IF NOT EXISTS "refundedAt" TIMESTAMP(3);
+
+-- AlterTable
+ALTER TABLE "subscriptions" ADD COLUMN IF NOT EXISTS "autoRenewEnabled" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "complimentaryExpiresAt" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "lastFailureAt" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "lastFailureReason" TEXT,
+ADD COLUMN IF NOT EXISTS "nextBillingAt" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "razorpayPlanId" TEXT;

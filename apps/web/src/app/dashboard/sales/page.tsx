@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -26,10 +27,12 @@ import {
 } from 'lucide-react';
 import { useDashboard } from '@/components/DashboardContext';
 import { PageHeader } from '@/components/PageHeader';
-import {
-  BarcodeScannerModal,
-  type PosScanHudResult,
-} from '@/components/BarcodeScannerModal';
+import type { PosScanHudResult } from '@/components/BarcodeScannerModal';
+
+const BarcodeScannerModal = dynamic(
+  () => import('@/components/BarcodeScannerModal').then((m) => m.BarcodeScannerModal),
+  { ssr: false },
+);
 import {
   AnimatedNumber,
   EmptyStatePanel,
@@ -1452,17 +1455,19 @@ export default function SalesPosPage() {
       )}
 
       {/* Continuous POS Camera Barcode Scanner */}
-      <BarcodeScannerModal
-        open={posScannerOpen}
-        onClose={() => setPosScannerOpen(false)}
-        mode="pos"
-        onScan={handlePosBarcodeScan}
-        lastPosFeedback={posScanHud}
-        onQuickAddNotFound={(code) => {
-          setPosScannerOpen(false);
-          router.push(`/dashboard/products?barcode=${encodeURIComponent(code)}`);
-        }}
-      />
+      {posScannerOpen && (
+        <BarcodeScannerModal
+          open={posScannerOpen}
+          onClose={() => setPosScannerOpen(false)}
+          mode="pos"
+          onScan={handlePosBarcodeScan}
+          lastPosFeedback={posScanHud}
+          onQuickAddNotFound={(code) => {
+            setPosScannerOpen(false);
+            router.push(`/dashboard/products?barcode=${encodeURIComponent(code)}`);
+          }}
+        />
+      )}
     </div>
   );
 }

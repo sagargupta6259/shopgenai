@@ -25,6 +25,6 @@ If `FOUNDER_EMAIL` or `FOUNDER_PASSWORD` are omitted, the script refuses to crea
 
 ## 4. Founder Privileges & Isolation
 - Permanent free access to the Founder Control Plane (`/founder/dashboard`, `/founder/users`, `/founder/subscriptions`, `/founder/revenue`, `/founder/settings`).
-- Never subject to ₹600/month billing or 10-day free trial expiry.
+- Never subject to ₹299/month billing or 10-day free trial expiry.
 - Normal customers attempting to call `/api/founder/*` receive `403 Forbidden`.
 - All sensitive Founder actions (suspending/activating users, extending trials, granting/revoking subscriptions, issuing refunds) are recorded in `audit_logs`.

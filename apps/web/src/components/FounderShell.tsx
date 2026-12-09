@@ -113,9 +113,12 @@ export function FounderShell({ children }: { children: React.ReactNode }) {
         setFounder(me);
         loadNotifications();
       })
-      .catch(() => {
-        clearClientTokens();
-        router.replace('/founder/login');
+      .catch((err: any) => {
+        const status = Number(err?.status || 0);
+        if (status === 401 || status === 403 || status === 404 || status === 0) {
+          clearClientTokens();
+          router.replace('/founder/login');
+        }
       })
       .finally(() => setLoading(false));
   }, [router]);

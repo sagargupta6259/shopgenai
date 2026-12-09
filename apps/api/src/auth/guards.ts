@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import { GlobalRole, SubscriptionStatus, TenantRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { notifyFounders } from '../common/founder-notify.util';
+import { resolveJwtSecret } from '../common/secret-redact.util';
 import {
   FOUNDER_ONLY_KEY,
   REQUIRE_SUBSCRIPTION_KEY,
@@ -40,10 +41,10 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required');
     }
 
-    let payload: { sub: string; email: string; globalRole: GlobalRole };
+    let payload: { sub: string; email: string; globalRole: GlobalRole; iat?: number; pwdTs?: number };
     try {
       payload = await this.jwtService.verifyAsync(token, {
-        secret: process.env.JWT_SECRET,
+        secret: resolveJwtSecret(),
       });
     } catch {
       throw new UnauthorizedException('Invalid or expired session token');
@@ -55,14 +56,7 @@ export class JwtAuthGuard implements CanActivate {
         memberships: {
           where: { status: 'ACTIVE' },
           include: {
-            organization: {
-              include: {
-                subscriptions: {
-                  orderBy: { createdAt: 'desc' },
-                  take: 1,
-                },
-              },
-            },
+            organization: true,
           },
         },
       },
@@ -70,6 +64,17 @@ export class JwtAuthGuard implements CanActivate {
 
     if (!user || user.deletedAt) {
       throw new UnauthorizedException('Account not found');
+    }
+
+    if (user.passwordChangedAt) {
+      const changedMs = user.passwordChangedAt.getTime();
+      if (typeof payload.pwdTs === 'number') {
+        if (payload.pwdTs < changedMs) {
+          throw new UnauthorizedException('Session invalidated due to password change. Please log in again.');
+        }
+      } else if (payload.iat && payload.iat * 1000 + 1000 < changedMs) {
+        throw new UnauthorizedException('Session invalidated due to password change. Please log in again.');
+      }
     }
 
     if (user.status === 'SUSPENDED') {
@@ -89,50 +94,80 @@ export class JwtAuthGuard implements CanActivate {
       subscriptionStatus = SubscriptionStatus.ACTIVE;
     } else if (membership?.organization) {
       const org = membership.organization;
-      const latestSub = org.subscriptions[0];
-      subscriptionStatus = latestSub?.status ?? org.subscriptionStatus;
+      let trialJustExpired = false;
 
-      const trialEnd = latestSub?.trialEndDate ?? org.trialEndsAt;
-      if (subscriptionStatus === SubscriptionStatus.TRIAL_ACTIVE && trialEnd) {
-        const msLeft = trialEnd.getTime() - Date.now();
-        if (msLeft <= 0) {
-          subscriptionStatus = SubscriptionStatus.TRIAL_EXPIRED;
-          trialDaysRemaining = 0;
-          await this.prisma.organization.update({
+      const resolved = await this.prisma.withTenantContext(org.id, false, async (tx) => {
+        const latestSub = await tx.subscription.findFirst({
+          where: { organizationId: org.id },
+          orderBy: { createdAt: 'desc' },
+        });
+        let status = latestSub?.status ?? org.subscriptionStatus;
+        let daysLeft: number | null = null;
+
+        const trialEnd = latestSub?.trialEndDate ?? org.trialEndsAt;
+        if (status === SubscriptionStatus.TRIAL_ACTIVE && trialEnd) {
+          const msLeft = trialEnd.getTime() - Date.now();
+          if (msLeft <= 0) {
+            status = SubscriptionStatus.TRIAL_EXPIRED;
+            daysLeft = 0;
+            await tx.organization.update({
+              where: { id: org.id },
+              data: { subscriptionStatus: SubscriptionStatus.TRIAL_EXPIRED },
+            });
+            if (latestSub) {
+              await tx.subscription.update({
+                where: { id: latestSub.id },
+                data: { status: SubscriptionStatus.TRIAL_EXPIRED },
+              });
+            }
+            const existingExpiryNotif = await tx.notification.findFirst({
+              where: { organizationId: org.id, type: 'TRIAL_EXPIRED' },
+            });
+            if (!existingExpiryNotif) {
+              await tx.notification.create({
+                data: {
+                  organizationId: org.id,
+                  userId: user.id,
+                  type: 'TRIAL_EXPIRED',
+                  title: '10-Day Free Trial Expired',
+                  message:
+                    'Your 10-day ShopGen AI All Access trial has expired. Subscribe for ₹299/month to restore access.',
+                  actionUrl: '/dashboard/subscription',
+                },
+              });
+              trialJustExpired = true;
+            }
+          } else {
+            daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+          }
+        } else if (
+          status === SubscriptionStatus.ACTIVE &&
+          latestSub?.complimentaryExpiresAt &&
+          latestSub.complimentaryExpiresAt.getTime() <= Date.now()
+        ) {
+          status = SubscriptionStatus.EXPIRED;
+          await tx.organization.update({
             where: { id: org.id },
-            data: { subscriptionStatus: SubscriptionStatus.TRIAL_EXPIRED },
+            data: { subscriptionStatus: SubscriptionStatus.EXPIRED },
           });
-          if (latestSub) {
-            await this.prisma.subscription.update({
-              where: { id: latestSub.id },
-              data: { status: SubscriptionStatus.TRIAL_EXPIRED },
-            });
-          }
-          const existingExpiryNotif = await this.prisma.notification.findFirst({
-            where: { organizationId: org.id, type: 'TRIAL_EXPIRED' },
+          await tx.subscription.update({
+            where: { id: latestSub.id },
+            data: { status: SubscriptionStatus.EXPIRED },
           });
-          if (!existingExpiryNotif) {
-            await this.prisma.notification.create({
-              data: {
-                organizationId: org.id,
-                userId: user.id,
-                type: 'TRIAL_EXPIRED',
-                title: '10-Day Free Trial Expired',
-                message:
-                  'Your 10-day ShopGen AI All Access trial has expired. Subscribe for ₹299/month to restore access.',
-                actionUrl: '/dashboard/subscription',
-              },
-            });
-            await notifyFounders(this.prisma, {
-              type: 'FOUNDER_TRIAL_EXPIRED',
-              title: 'Customer Free Trial Expired',
-              message: `${org.name} (${user.email}) reached the end of their 10-day free trial.`,
-              actionUrl: '/founder/users',
-            });
-          }
-        } else {
-          trialDaysRemaining = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
         }
+        return { status, daysLeft };
+      });
+
+      subscriptionStatus = resolved.status;
+      trialDaysRemaining = resolved.daysLeft;
+
+      if (trialJustExpired) {
+        await notifyFounders(this.prisma, {
+          type: 'FOUNDER_TRIAL_EXPIRED',
+          title: 'Customer Free Trial Expired',
+          message: `${org.name} (${user.email}) reached the end of their 10-day free trial.`,
+          actionUrl: '/founder/users',
+        });
       }
     }
 
@@ -218,6 +253,10 @@ export class SubscriptionGuard implements CanActivate {
     // Founder never faces trial/subscription limits
     if (user.globalRole === GlobalRole.FOUNDER_SUPER_ADMIN) {
       return true;
+    }
+
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
     }
 
     const allowedStatuses: SubscriptionStatus[] = [

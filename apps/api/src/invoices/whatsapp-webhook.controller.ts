@@ -16,13 +16,13 @@ export class WhatsappWebhookController {
   constructor(private readonly whatsappService: WhatsappService) {}
 
   @Get()
-  verifyWebhook(
+  async verifyWebhook(
     @Query('hub.mode') mode: string | undefined,
     @Query('hub.verify_token') verifyToken: string | undefined,
     @Query('hub.challenge') challenge: string | undefined,
     @Res() res: Response,
   ) {
-    const verifiedChallenge = this.whatsappService.verifyWebhookChallenge(
+    const verifiedChallenge = await this.whatsappService.verifyWebhookChallenge(
       mode,
       verifyToken,
       challenge,

@@ -26,6 +26,16 @@ export class BusinessesService {
     return user.organizationId;
   }
 
+  private ensureAssignedBusinessAccess(user: RequestUser, businessId: string) {
+    if (
+      user.tenantRole !== TenantRole.BUSINESS_OWNER &&
+      user.assignedBusinessId &&
+      businessId !== user.assignedBusinessId
+    ) {
+      throw new ForbiddenException('Access restricted to your assigned business');
+    }
+  }
+
   async listBusinesses(user: RequestUser) {
     const orgId = this.ensureOrg(user);
     return this.prisma.withTenantContext(orgId, false, async (tx) => {
@@ -48,6 +58,9 @@ export class BusinessesService {
     dto: { name: string; category?: string; gstin?: string; phone?: string; address?: string },
   ) {
     const orgId = this.ensureOrg(user);
+    if (!dto?.name?.trim()) {
+      throw new BadRequestException('Business name is required');
+    }
     const created = await this.prisma.$transaction(async (tx) => {
       const biz = await tx.business.create({
         data: {
@@ -94,6 +107,7 @@ export class BusinessesService {
     dto: { name?: string; category?: string; gstin?: string; phone?: string; address?: string },
   ) {
     const orgId = this.ensureOrg(user);
+    this.ensureAssignedBusinessAccess(user, id);
     const existing = await this.prisma.business.findFirst({
       where: { id, organizationId: orgId, deletedAt: null },
     });
@@ -126,6 +140,7 @@ export class BusinessesService {
 
   async listStores(user: RequestUser, businessId: string) {
     const orgId = this.ensureOrg(user);
+    this.ensureAssignedBusinessAccess(user, businessId);
     const biz = await this.prisma.business.findFirst({
       where: { id: businessId, organizationId: orgId, deletedAt: null },
     });
@@ -148,6 +163,10 @@ export class BusinessesService {
     dto: { name: string; city: string; code?: string; address?: string; phone?: string },
   ) {
     const orgId = this.ensureOrg(user);
+    if (!dto?.name?.trim() || !dto?.city?.trim()) {
+      throw new BadRequestException('Store name and city are required');
+    }
+    this.ensureAssignedBusinessAccess(user, businessId);
     const biz = await this.prisma.business.findFirst({
       where: { id: businessId, organizationId: orgId, deletedAt: null },
     });
@@ -188,6 +207,7 @@ export class BusinessesService {
       where: { id: storeId, organizationId: orgId, deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Store not found');
+    this.ensureAssignedBusinessAccess(user, existing.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -214,6 +234,7 @@ export class BusinessesService {
       where: { id: storeId, organizationId: orgId, deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Store not found');
+    this.ensureAssignedBusinessAccess(user, existing.businessId);
 
     const archived = await this.prisma.store.update({
       where: { id: storeId },
@@ -236,9 +257,7 @@ export class BusinessesService {
     const orgId = this.ensureOrg(user);
     const storeWhere: any = { organizationId: orgId, deletedAt: null };
     if (user.tenantRole !== TenantRole.BUSINESS_OWNER && user.assignedBusinessId) {
-      if (businessId && businessId !== user.assignedBusinessId) {
-        throw new ForbiddenException('You can only access stores in your assigned business');
-      }
+      if (businessId) this.ensureAssignedBusinessAccess(user, businessId);
       storeWhere.businessId = user.assignedBusinessId;
     } else if (businessId) {
       storeWhere.businessId = businessId;
@@ -340,6 +359,9 @@ export class BusinessesService {
     },
   ) {
     const orgId = this.ensureOrg(user);
+    if (!dto?.fullName?.trim() || !dto?.email?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dto.email.trim())) {
+      throw new BadRequestException('Valid team member full name and email are required');
+    }
     if (!Object.values(TenantRole).includes(dto.role)) {
       throw new BadRequestException('Invalid team role');
     }
@@ -379,6 +401,10 @@ export class BusinessesService {
       if (existingMembership) {
         throw new ConflictException('User is already a member of this organization');
       }
+    }
+
+    if (!existingUser && (!dto.password || String(dto.password).length < 8)) {
+      throw new BadRequestException('Temporary password must be at least 8 characters');
     }
 
     const passwordHash = !existingUser

@@ -44,6 +44,7 @@ export default function FounderDashboardPage() {
   const [automations, setAutomations] = useState<any>(null);
   const [approvals, setApprovals] = useState<any>(null);
   const [health, setHealth] = useState<any>(null);
+  const [aiUsageOverview, setAiUsageOverview] = useState<any>(null);
   const [notifications, setNotifications] = useState<{ unreadCount: number; items: any[] }>({
     unreadCount: 0,
     items: [],
@@ -56,7 +57,7 @@ export default function FounderDashboardPage() {
   const [actionMsg, setActionMsg] = useState('');
 
   const loadOverview = useCallback(async () => {
-    const [an, convs, auto, appr, hlth, notifs] = await Promise.all([
+    const [an, convs, auto, appr, hlth, notifs, aiOv] = await Promise.all([
       apiFetch('/founder/analytics'),
       apiFetch('/founder/ai-manager/conversations').catch(() => []),
       apiFetch('/founder/automations').catch(() => null),
@@ -66,6 +67,7 @@ export default function FounderDashboardPage() {
         unreadCount: 0,
         items: [],
       })),
+      apiFetch('/founder/ai-usage').catch(() => null),
     ]);
     setData(an);
     setAiConversations(Array.isArray(convs) ? convs : []);
@@ -73,7 +75,21 @@ export default function FounderDashboardPage() {
     setApprovals(appr);
     setHealth(hlth);
     setNotifications(notifs);
+    setAiUsageOverview(aiOv);
   }, []);
+
+  async function updateOrgAiLimit(orgId: string, currentLimit: number) {
+    const valStr = prompt('Enter new monthly AI token limit for this organization:', String(currentLimit));
+    if (!valStr) return;
+    const limit = Number(valStr);
+    if (!Number.isFinite(limit) || limit < 1000) return;
+    await apiFetch(`/founder/ai-usage/${orgId}/limit`, {
+      method: 'PATCH',
+      body: JSON.stringify({ monthlyTokenLimit: limit }),
+    });
+    setActionMsg(`Updated monthly AI token limit to ${limit.toLocaleString('en-IN')}.`);
+    await loadOverview();
+  }
 
   const loadCustomers = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -131,6 +147,9 @@ export default function FounderDashboardPage() {
     { key: 'mrr', label: L('Monthly Recurring Rev', 'मासिक आवर्ती राजस्व'), numeric: cards.monthlyRecurringRevenue ?? 0, currency: true },
     { key: 'totalCollected', label: L('Total Collected', 'कुल वसूली'), numeric: cards.totalCollectedPayments ?? 0, currency: true },
     { key: 'failedPayments', label: L('Failed Payments', 'असफल भुगतान'), numeric: cards.failedPayments ?? 0, currency: false },
+    { key: 'cancelledSubs', label: L('Cancelled Subs', 'रद्द सब्सक्रिप्शन'), numeric: cards.cancelledSubscriptions ?? 0, currency: false },
+    { key: 'refundsCount', label: L('Refunds Processed', 'रिफंड संख्या'), numeric: cards.refundsCount ?? 0, currency: false },
+    { key: 'waMsgs', label: L('WhatsApp Sent / In', 'WhatsApp संदेश'), numeric: (cards.whatsappMessagesSent ?? 0) + (cards.whatsappMessagesInbound ?? 0), currency: false },
     { key: 'pendingUpi', label: L('Pending UPI Orders', 'लंबित UPI ऑर्डर'), numeric: cards.pendingUpiVerifications ?? 0, currency: false },
     { key: 'pendingApprovals', label: L('Pending Approvals', 'लंबित अनुमोदन'), numeric: cards.pendingApprovalsCount ?? 0, currency: false },
   ];
@@ -256,8 +275,15 @@ export default function FounderDashboardPage() {
                 </div>
               </div>
 
-              <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
-                <h2 className="text-sm font-bold text-slate-900 mb-3">{L('AI Usage Analytics', 'AI उपयोग विश्लेषण')}</h2>
+              <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">{L('AI Usage & Cost Monitor', 'AI उपयोग और लागत मॉनिटर')}</h2>
+                  {aiUsageOverview && (
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      {formatInr(aiUsageOverview.totalEstimatedCostInr || 0)}
+                    </span>
+                  )}
+                </div>
                 {(data?.aiUsage || []).length === 0 ? (
                   <p className="text-xs text-slate-500 py-8 text-center">{L('No AI requests recorded yet.', 'अभी तक कोई AI अनुरोध दर्ज नहीं हुआ है।')}</p>
                 ) : (
@@ -271,6 +297,63 @@ export default function FounderDashboardPage() {
                         <span className="font-bold text-emerald-700 shrink-0">{formatInr(a.estimatedCostInr)}</span>
                       </div>
                     ))}
+                  </div>
+                )}
+                {Array.isArray(aiUsageOverview?.organizations) && aiUsageOverview.organizations.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                    <div className="font-bold text-slate-700 uppercase text-[10px]">
+                      {L('Per-Business Token Budgets (₹299 Tier)', 'प्रति-व्यवसाय टोकन सीमा')}
+                    </div>
+                    {aiUsageOverview.organizations.slice(0, 4).map((o: any) => (
+                      <div key={o.organizationId} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-700">{o.organizationName}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono text-slate-600">
+                            {o.tokensUsed}/{o.monthlyTokenLimit}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateOrgAiLimit(o.organizationId, o.monthlyTokenLimit)}
+                            className="rounded border border-stone-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                          >
+                            Limit
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {aiUsageOverview?.advertisingMonitoring && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                    <div className="font-bold text-slate-700 uppercase text-[10px]">
+                      {L('AI Advertising & API Monitor', 'AI विज्ञापन और API मॉनिटर')}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <div className="text-slate-500">Ad Accounts / Campaigns</div>
+                        <div className="font-bold text-slate-900">
+                          {aiUsageOverview.advertisingMonitoring.connectedAdAccountsCount} / {aiUsageOverview.advertisingMonitoring.totalCampaignsCount}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <div className="text-slate-500">Copy / Poster Calls</div>
+                        <div className="font-bold text-slate-900">
+                          {aiUsageOverview.advertisingMonitoring.adCopyGenerations} / {aiUsageOverview.advertisingMonitoring.adImageGenerations}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <div className="text-slate-500">Sync Errors / Failed Jobs</div>
+                        <div className="font-bold text-rose-700">
+                          {aiUsageOverview.advertisingMonitoring.integrationErrorsCount} / {aiUsageOverview.advertisingMonitoring.failedAdJobsCount}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2">
+                        <div className="text-slate-500">Ad AI Spend (Month)</div>
+                        <div className="font-bold text-emerald-700">
+                          {formatInr(aiUsageOverview.advertisingMonitoring.adAiCostInr || 0)}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

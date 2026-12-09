@@ -13,6 +13,10 @@ import {
   fromPaise,
   toPaise,
 } from '../common/money.util';
+import {
+  assertAssignedBusinessAccess,
+  resolveScopedBusinessId,
+} from '../common/tenant-scope.util';
 
 @Injectable()
 export class InventoryService {
@@ -28,8 +32,9 @@ export class InventoryService {
 
   async listSuppliers(user: RequestUser, businessId?: string) {
     const orgId = this.ensureOrg(user);
+    const scopedBusinessId = resolveScopedBusinessId(user, businessId);
     const where: any = { organizationId: orgId, deletedAt: null };
-    if (businessId) where.businessId = businessId;
+    if (scopedBusinessId) where.businessId = scopedBusinessId;
     return this.prisma.supplier.findMany({
       where,
       orderBy: { name: 'asc' },
@@ -49,7 +54,10 @@ export class InventoryService {
     },
   ) {
     const orgId = this.ensureOrg(user);
-    let businessId = dto.businessId;
+    if (!dto?.name?.trim()) {
+      throw new BadRequestException('Supplier name is required');
+    }
+    let businessId = resolveScopedBusinessId(user, dto.businessId);
     if (businessId) {
       const bizCheck = await this.prisma.business.findFirst({
         where: { id: businessId, organizationId: orgId, deletedAt: null },
@@ -106,6 +114,7 @@ export class InventoryService {
     const purchases = await this.prisma.purchase.findMany({
       where,
       orderBy: { purchaseDate: 'desc' },
+      take: 100,
       include: {
         store: { select: { id: true, name: true } },
         supplier: { select: { id: true, name: true } },
@@ -151,6 +160,7 @@ export class InventoryService {
       where: { id: dto.storeId, organizationId: orgId, deletedAt: null },
     });
     if (!store) throw new NotFoundException('Store not found');
+    assertAssignedBusinessAccess(user, store.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -165,6 +175,9 @@ export class InventoryService {
         where: { id: dto.supplierId, organizationId: orgId, deletedAt: null },
       });
       if (!supplier) throw new NotFoundException('Supplier not found in this organization');
+      if (supplier.businessId !== store.businessId) {
+        throw new BadRequestException('Selected supplier belongs to a different business than the target store');
+      }
     }
 
     if (
@@ -197,6 +210,9 @@ export class InventoryService {
           where: { id: item.productId, organizationId: orgId, deletedAt: null },
         });
         if (!product) throw new NotFoundException(`Product ${item.productId} not found`);
+        if (product.businessId !== store.businessId) {
+          throw new BadRequestException(`Product "${product.name}" belongs to a different business than store "${store.name}"`);
+        }
 
         const unitCostPaise = toPaise(unitCost);
         const lineSubPaise = unitCostPaise * qty;
@@ -368,6 +384,7 @@ export class InventoryService {
       where: { id: dto.storeId, organizationId: orgId, deletedAt: null },
     });
     if (!store) throw new NotFoundException('Store not found');
+    assertAssignedBusinessAccess(user, store.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -381,6 +398,7 @@ export class InventoryService {
       where: { id: dto.productId, organizationId: orgId, deletedAt: null },
     });
     if (!product) throw new NotFoundException('Product not found');
+    assertAssignedBusinessAccess(user, product.businessId);
 
     if (product.availableQty + qtyDelta < 0) {
       throw new BadRequestException('Stock adjustment cannot result in negative quantity');
@@ -485,6 +503,8 @@ export class InventoryService {
     if (!fromStore || !toStore) {
       throw new NotFoundException('Source or destination store not found');
     }
+    assertAssignedBusinessAccess(user, fromStore.businessId);
+    assertAssignedBusinessAccess(user, toStore.businessId);
 
     if (
       user.tenantRole === TenantRole.STORE_MANAGER &&
@@ -498,6 +518,7 @@ export class InventoryService {
       where: { id: dto.productId, organizationId: orgId, deletedAt: null },
     });
     if (!product) throw new NotFoundException('Product not found');
+    assertAssignedBusinessAccess(user, product.businessId);
 
     const transfer = await this.prisma.$transaction(async (tx) => {
       const fromStock = await tx.storeProductPrice.findUnique({
@@ -632,10 +653,10 @@ export class InventoryService {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const next30Days = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-    const [products, recentSales, expiringBatches, movements] = await Promise.all([
+    const [products, recentSales, expiringBatches, movements, earliestSale, stores] = await Promise.all([
       this.prisma.product.findMany({
         where: productWhere,
-        include: { supplier: true },
+        include: { supplier: true, store: { select: { id: true, name: true, city: true } } },
       }),
       this.prisma.saleItem.groupBy({
         by: ['productId'],
@@ -670,17 +691,63 @@ export class InventoryService {
         take: 40,
         include: { product: { select: { id: true, name: true, sku: true } }, store: { select: { id: true, name: true } } },
       }),
+      this.prisma.sale.findFirst({
+        where: {
+          organizationId: orgId,
+          ...(effectiveStoreId ? { storeId: effectiveStoreId } : {}),
+          ...(scopedBusinessId ? { businessId: scopedBusinessId } : {}),
+        },
+        orderBy: { saleDate: 'asc' },
+        select: { saleDate: true },
+      }),
+      this.prisma.store.findMany({
+        where: {
+          organizationId: orgId,
+          deletedAt: null,
+          ...(effectiveStoreId ? { id: effectiveStoreId } : {}),
+          ...(scopedBusinessId ? { businessId: scopedBusinessId } : {}),
+        },
+        select: { id: true, name: true, city: true },
+      }),
     ]);
+
+    const historyDays = earliestSale
+      ? Math.max(0, Math.floor((Date.now() - earliestSale.saleDate.getTime()) / 86400000))
+      : 0;
+    const hasSufficientHistory = historyDays >= 14 && recentSales.length >= 2;
+    const forecastNote = hasSufficientHistory
+      ? `Based on ${historyDays} days of historical sales velocity.`
+      : `Limited sales history (${historyDays} day(s)); reorder quantities use baseline minimum stock and supplier lead time rather than long-horizon demand trends.`;
 
     const soldMap = new Map<string, number>();
     for (const row of recentSales) {
       soldMap.set(row.productId, row._sum.qty || 0);
     }
 
+    const storeInvMap = new Map<
+      string,
+      { storeId: string; storeName: string; city: string; skuCount: number; totalUnits: number; lowStockCount: number; outOfStockCount: number; stockCostPaise: number }
+    >();
+    for (const st of stores) {
+      storeInvMap.set(st.id, {
+        storeId: st.id,
+        storeName: st.name,
+        city: st.city,
+        skuCount: 0,
+        totalUnits: 0,
+        lowStockCount: 0,
+        outOfStockCount: 0,
+        stockCostPaise: 0,
+      });
+    }
+
     let totalInventoryValuePaise = 0;
     const lowStockAlerts: any[] = [];
+    const outOfStockAlerts: any[] = [];
+    const overstockAlerts: any[] = [];
     const reorderSuggestions: any[] = [];
     const deadStock: any[] = [];
+    const velocityList: any[] = [];
 
     for (const p of products) {
       const valPaise = p.availableQty * toPaise(p.avgCost);
@@ -690,6 +757,36 @@ export class InventoryService {
       const avgDailySales = Number((qtySold30d / 30).toFixed(2));
       const leadDays = p.supplier?.leadDays ?? 3;
       const reorderPoint = Math.ceil(avgDailySales * leadDays + p.safetyStock);
+      const daysOfCover = avgDailySales > 0 ? Math.round(p.availableQty / avgDailySales) : null;
+
+      velocityList.push({
+        productId: p.id,
+        name: p.name,
+        sku: p.sku,
+        qtySold30d,
+        avgDailySales,
+        availableQty: p.availableQty,
+        daysOfCover,
+      });
+
+      if (p.storeId && storeInvMap.has(p.storeId)) {
+        const stBucket = storeInvMap.get(p.storeId)!;
+        stBucket.skuCount += 1;
+        stBucket.totalUnits += Math.max(0, p.availableQty);
+        stBucket.stockCostPaise += valPaise;
+        if (p.availableQty <= 0) stBucket.outOfStockCount += 1;
+        if (p.availableQty <= p.minStockLevel) stBucket.lowStockCount += 1;
+      }
+
+      if (p.availableQty <= 0) {
+        outOfStockAlerts.push({
+          productId: p.id,
+          name: p.name,
+          sku: p.sku,
+          availableQty: p.availableQty,
+          qtySold30d,
+        });
+      }
 
       if (p.availableQty <= p.minStockLevel) {
         lowStockAlerts.push({
@@ -701,8 +798,26 @@ export class InventoryService {
         });
       }
 
-      if (p.availableQty <= reorderPoint && avgDailySales > 0) {
-        const suggestedOrderQty = Math.max(10, Math.ceil(avgDailySales * 14) - p.availableQty);
+      if (
+        (avgDailySales > 0 && p.availableQty > avgDailySales * 90) ||
+        (p.availableQty > Math.max(25, p.minStockLevel * 5) && qtySold30d <= 1)
+      ) {
+        overstockAlerts.push({
+          productId: p.id,
+          name: p.name,
+          sku: p.sku,
+          availableQty: p.availableQty,
+          qtySold30d,
+          daysOfCover,
+          tiedUpValue: fromPaise(valPaise),
+        });
+      }
+
+      if (p.availableQty <= reorderPoint && (avgDailySales > 0 || p.availableQty <= p.minStockLevel)) {
+        const suggestedOrderQty = Math.max(
+          Math.max(5, p.minStockLevel * 2 - p.availableQty),
+          Math.ceil(avgDailySales * (leadDays + 14)) - p.availableQty,
+        );
         reorderSuggestions.push({
           productId: p.id,
           name: p.name,
@@ -727,11 +842,39 @@ export class InventoryService {
       }
     }
 
+    const fastSelling = [...velocityList]
+      .filter((v) => v.qtySold30d > 0)
+      .sort((a, b) => b.qtySold30d - a.qtySold30d)
+      .slice(0, 8);
+    const slowSelling = [...velocityList]
+      .filter((v) => v.qtySold30d > 0)
+      .sort((a, b) => a.qtySold30d - b.qtySold30d)
+      .slice(0, 8);
+
+    const storeComparison = Array.from(storeInvMap.values()).map((s) => ({
+      storeId: s.storeId,
+      storeName: s.storeName,
+      city: s.city,
+      skuCount: s.skuCount,
+      totalUnits: s.totalUnits,
+      lowStockCount: s.lowStockCount,
+      outOfStockCount: s.outOfStockCount,
+      inventoryValue: fromPaise(s.stockCostPaise),
+    }));
+
     return {
       totalInventoryValue: fromPaise(totalInventoryValuePaise),
+      hasSufficientHistory,
+      historyDays,
+      forecastNote,
       lowStockAlerts,
+      outOfStockAlerts,
+      overstockAlerts,
+      fastSelling,
+      slowSelling,
       reorderSuggestions,
       deadStock,
+      storeComparison,
       expiringBatches,
       recentMovements: movements,
     };
