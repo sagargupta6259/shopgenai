@@ -12,6 +12,7 @@
     "prisma:status": "node ../../scripts/with-migrate-env.mjs npx prisma migrate status",
     "prisma:push": "node ../../scripts/with-migrate-env.mjs npx prisma db push",
     "bootstrap:founder": "ts-node src/scripts/bootstrap-founder.ts",
+    "founders:setup": "ts-node src/scripts/setup-founders.ts",
     "test": "jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand"
   },

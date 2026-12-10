@@ -690,7 +690,9 @@ export default function SalesPosPage() {
               onClick={() => openShareModal(lastCompletedSale)}
               className="sg-btn min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-4 py-2 text-xs font-bold text-white shadow-sm shadow-emerald-600/25 hover:brightness-105"
             >
-              <MessageCircle className="h-3.5 w-3.5" />
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.5 2 12.03c0 1.77.46 3.5 1.34 5.02L2 22l5.09-1.33A9.96 9.96 0 0 0 12.03 22C17.56 22 22 17.5 22 11.97 22 6.5 17.56 2 12.03 2Zm5.8 14.18c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-3s.75-2.13 1.01-2.42c.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .9 2.15.07.14.12.31.02.5-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.2-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.07.12.07.69-.17 1.37Z" />
+              </svg>
               {L('Share Invoice on WhatsApp', 'WhatsApp पर इनवॉइस शेयर करें')}
             </button>
           </div>
@@ -1113,7 +1115,9 @@ export default function SalesPosPage() {
                       onClick={() => openShareModal(s)}
                       className="sg-btn inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-white font-semibold"
                     >
-                      <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.5 2 12.03c0 1.77.46 3.5 1.34 5.02L2 22l5.09-1.33A9.96 9.96 0 0 0 12.03 22C17.56 22 22 17.5 22 11.97 22 6.5 17.56 2 12.03 2Zm5.8 14.18c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-3s.75-2.13 1.01-2.42c.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .9 2.15.07.14.12.31.02.5-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.2-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.07.12.07.69-.17 1.37Z" />
+              </svg> WhatsApp
                     </button>
                     {s.items?.length > 0 && (
                       <button
@@ -1202,7 +1206,9 @@ export default function SalesPosPage() {
                           onClick={() => openShareModal(s)}
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
                         >
-                          <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.5 2 12.03c0 1.77.46 3.5 1.34 5.02L2 22l5.09-1.33A9.96 9.96 0 0 0 12.03 22C17.56 22 22 17.5 22 11.97 22 6.5 17.56 2 12.03 2Zm5.8 14.18c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-3s.75-2.13 1.01-2.42c.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .9 2.15.07.14.12.31.02.5-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.2-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.07.12.07.69-.17 1.37Z" />
+              </svg> WhatsApp
                         </button>
                         {s.items?.length > 0 && (
                           <button
@@ -1247,7 +1253,9 @@ export default function SalesPosPage() {
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" /> {L('Share on WhatsApp', 'WhatsApp पर शेयर करें')}
+                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.5 2 12.03c0 1.77.46 3.5 1.34 5.02L2 22l5.09-1.33A9.96 9.96 0 0 0 12.03 22C17.56 22 22 17.5 22 11.97 22 6.5 17.56 2 12.03 2Zm5.8 14.18c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-3s.75-2.13 1.01-2.42c.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .9 2.15.07.14.12.31.02.5-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.2-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.07.12.07.69-.17 1.37Z" />
+              </svg> {L('Share on WhatsApp', 'WhatsApp पर शेयर करें')}
                 </button>
                 <a
                   href={pdfPreview.url}
@@ -1442,7 +1450,9 @@ export default function SalesPosPage() {
                 onClick={() => triggerBackendWhatsappShare(Boolean(shareModal.result?.sent))}
                 className="sg-btn inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 font-bold text-white hover:brightness-105 disabled:opacity-50"
               >
-                <MessageCircle className="h-3.5 w-3.5" />
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.5 2 12.03c0 1.77.46 3.5 1.34 5.02L2 22l5.09-1.33A9.96 9.96 0 0 0 12.03 22C17.56 22 22 17.5 22 11.97 22 6.5 17.56 2 12.03 2Zm5.8 14.18c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-3s.75-2.13 1.01-2.42c.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .9 2.15.07.14.12.31.02.5-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.2-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.07.12.07.69-.17 1.37Z" />
+              </svg>
                 {shareModal.sending
                   ? L('Checking & Sending...', 'जांचा और भेजा जा रहा है...')
                   : shareModal.result?.sent

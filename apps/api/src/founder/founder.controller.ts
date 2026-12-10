@@ -304,4 +304,26 @@ export class FounderController {
       Number(monthlyTokenLimit),
     );
   }
+
+  @Get('co-founders')
+  listCoFounders(@CurrentUser() actor: RequestUser) {
+    return this.founderService.listCoFounders(actor.id);
+  }
+
+  @Patch('co-founders/:userId/status')
+  updateCoFounderStatus(
+    @CurrentUser() actor: RequestUser,
+    @Param('userId') userId: string,
+    @Body('isActive') isActive: boolean,
+  ) {
+    return this.founderService.updateCoFounderStatus(actor.id, userId, Boolean(isActive));
+  }
+
+  @Post('co-founders/:userId/revoke-sessions')
+  revokeCoFounderSessions(
+    @CurrentUser() actor: RequestUser,
+    @Param('userId') userId: string,
+  ) {
+    return this.founderService.revokeCoFounderSessions(actor.id, userId);
+  }
 }

@@ -269,7 +269,7 @@ export default function FounderDashboardPage() {
                           fontSize: '12px',
                         }}
                       />
-                      <Bar dataKey="revenue" name={L('Revenue (₹)', 'राजस्व (₹)')} fill="#0d9488" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="revenue" name={L('Revenue (₹)', 'राजस्व (₹)')} fill="#DCBE7A" barSize={44} radius={[8, 8, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -379,8 +379,8 @@ export default function FounderDashboardPage() {
 
               <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
                 <h3 className="text-sm font-bold text-slate-900 mb-3">{L('Recent Platform Activity', 'हाल की प्लेटफॉर्म गतिविधि')}</h3>
-                <div className="space-y-2 text-xs max-h-64 overflow-y-auto">
-                  {(data?.recentAuditLogs || []).map((log: any) => (
+                <div className="space-y-2 text-xs">
+                  {(data?.recentAuditLogs || []).slice(0, 6).map((log: any) => (
                     <div key={log.id} className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-slate-900 truncate">{log.action}</div>

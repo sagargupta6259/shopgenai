@@ -43,8 +43,8 @@ const TEAM_MEMBERS: TeamMemberProfile[] = [
     nameHi: 'राहुल कुमार गुप्ता',
     roleEn: 'Co-Founder · Product & Core Engineering',
     roleHi: 'सह-संस्थापक · प्रोडक्ट और कोर इंजीनियरिंग',
-    branchEn: 'Electrical Engineering',
-    branchHi: 'इलेक्ट्रिकल इंजीनियरिंग (Electrical Engineering)',
+    branchEn: 'Electrical Engineering · NIT Durgapur',
+    branchHi: 'इलेक्ट्रिकल इंजीनियरिंग · एनआईटी दुर्गापुर',
     detailLabelEn: 'Academic Year',
     detailLabelHi: 'शैक्षणिक वर्ष',
     detailValueEn: 'First Year',
@@ -152,6 +152,11 @@ export function TeamShowcaseSection({
                   />
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#050D0B]/55 to-transparent" />
                 </div>
+                {member.nameEn === 'Rahul Kumar Gupta' && (
+                  <p className="mt-3 text-center text-base font-bold tracking-wide text-[#DCBE7A]">
+                    {L('NIT Durgapur', 'एनआईटी दुर्गापुर')}
+                  </p>
+                )}
               </div>
 
               {/* Card Body — Equally Prominent Structured Metadata */}
@@ -228,6 +233,11 @@ export function TeamShowcaseSection({
                     </Link>
                   )}
                 </div>
+                {member.nameEn === 'Rahul Kumar Gupta' && (
+                  <p className="mt-3 text-center text-base font-bold tracking-wide text-[#DCBE7A]">
+                    {L('NIT Durgapur', 'एनआईटी दुर्गापुर')}
+                  </p>
+                )}
               </div>
             </Tilt3DCard>
           ))}

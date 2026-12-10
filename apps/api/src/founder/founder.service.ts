@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -1480,5 +1481,87 @@ export class FounderService {
       logs,
       countsByStatus: Object.fromEntries(grouped.map((g) => [g.status, g._count._all])),
     };
+  }
+
+  private async getCoFounderRegistry(): Promise<any[]> {
+    const row = await this.prisma.platformSetting.findUnique({
+      where: { key: 'CO_FOUNDER_REGISTRY' },
+    });
+    return Array.isArray(row?.valueJson) ? (row.valueJson as any[]) : [];
+  }
+
+  private async assertMainFounder(actorId: string) {
+    const registry = await this.getCoFounderRegistry();
+    if (registry.some((r) => r.userId === actorId)) {
+      throw new ForbiddenException('Only the Main Founder can manage Co-Founder accounts.');
+    }
+  }
+
+  async listCoFounders(actorId: string) {
+    await this.assertMainFounder(actorId);
+    const registry = await this.getCoFounderRegistry();
+    const founders = await this.prisma.user.findMany({
+      where: { globalRole: 'FOUNDER_SUPER_ADMIN' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        status: true,
+        lastLoginAt: true,
+        twoFactorEnabled: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return founders.map((f) => {
+      const reg = registry.find((r) => r.userId === f.id);
+      return {
+        id: f.id,
+        name: f.fullName,
+        email: f.email,
+        role: reg ? reg.tier : 'MAIN_FOUNDER',
+        status: f.status,
+        permissions: reg ? reg.permissions : ['ALL_PERMISSIONS'],
+        lastLoginAt: f.lastLoginAt,
+        twoFactorEnabled: f.twoFactorEnabled,
+      };
+    });
+  }
+
+  async updateCoFounderStatus(actorId: string, targetUserId: string, isActive: boolean) {
+    await this.assertMainFounder(actorId);
+    if (actorId === targetUserId) {
+      throw new BadRequestException('Main Founder cannot deactivate their own account.');
+    }
+    const registry = await this.getCoFounderRegistry();
+    if (!registry.some((r) => r.userId === targetUserId)) {
+      throw new ForbiddenException('Target user is not a subordinate Co-Founder.');
+    }
+    await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: { status: isActive ? 'ACTIVE' : 'SUSPENDED' },
+    });
+    if (!isActive) {
+      await this.prisma.refreshToken.deleteMany({ where: { userId: targetUserId } });
+    }
+    const updated = registry.map((r) =>
+      r.userId === targetUserId ? { ...r, isActive } : r,
+    );
+    await this.prisma.platformSetting.upsert({
+      where: { key: 'CO_FOUNDER_REGISTRY' },
+      update: { valueJson: updated as any },
+      create: { key: 'CO_FOUNDER_REGISTRY', valueJson: updated as any },
+    });
+    return { ok: true, userId: targetUserId, isActive };
+  }
+
+  async revokeCoFounderSessions(actorId: string, targetUserId: string) {
+    await this.assertMainFounder(actorId);
+    const registry = await this.getCoFounderRegistry();
+    if (!registry.some((r) => r.userId === targetUserId)) {
+      throw new ForbiddenException('Target user is not a subordinate Co-Founder.');
+    }
+    await this.prisma.refreshToken.deleteMany({ where: { userId: targetUserId } });
+    return { ok: true, userId: targetUserId };
   }
 }

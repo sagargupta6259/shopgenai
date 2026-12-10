@@ -1,21 +1,48 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #f7f6f2;
-  --bg-surface: #ffffff;
-  --navy-sidebar: #071412;
-  --accent-primary: #059669;
-  --accent-secondary: #0d9488;
-  --accent-mint: #10b981;
-  --text-primary: #0f172a;
-  --text-muted: #475569;
+  --bg-page: #101B2B;
+  --bg-header: #101B2B;
+  --bg-surface: #18263C;
+  --bg-panel: #213149;
+  --navy-sidebar: #101B2B;
+  --accent-primary: #DCBE7A;
+  --accent-hover: #E8CC91;
+  --accent-muted: #3B352D;
+  --accent-secondary: #DCBE7A;
+  --accent-mint: #22C55E;
+  --text-primary: #F5E9D2;
+  --text-secondary: #AAB7C8;
+  --text-muted: #8493A8;
+  --border-color: #304159;
+  --status-success: #22C55E;
+  --status-warning: #F59E0B;
+  --status-error: #EF4444;
+  --status-info: #60A5FA;
   --ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-micro: 160ms;
-  --duration-panel: 240ms;
+  --duration-panel: 220ms;
+}
+
+html.light {
+  --bg-page: #F4EFE6;
+  --bg-header: #FAF7F0;
+  --bg-surface: #FAF7F0;
+  --bg-panel: #EAE3D5;
+  --navy-sidebar: #101B2B;
+  --accent-primary: #B6913E;
+  --accent-hover: #9E7B2F;
+  --accent-muted: #EFE5CE;
+  --accent-secondary: #B6913E;
+  --text-primary: #101B2B;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --border-color: #DDD4C2;
 }
 
 html {
   scroll-behavior: smooth;
+  font-size: 17px;
 }
 
 html,
@@ -191,4 +218,258 @@ summary:focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ============================================================================
+   Default Dark Navy (#101B2B / #18263C) & Warm Gold (#DCBE7A) Surface Mapping
+   Ensures all existing cards, panels, tables, and inputs match the Navy & Gold
+   design system without white-on-white surfaces in default dark mode.
+   ============================================================================ */
+html:not(.light) .bg-white,
+html:not(.light) .bg-white\/95,
+html:not(.light) .bg-white\/90,
+html:not(.light) .bg-white\/80 {
+  background-color: var(--bg-surface) !important;
+  color: var(--text-primary);
+}
+
+html:not(.light) .bg-slate-50,
+html:not(.light) .bg-slate-100,
+html:not(.light) .bg-\[\#f7f6f2\] {
+  background-color: var(--bg-panel) !important;
+}
+
+html:not(.light) .text-slate-900,
+html:not(.light) .text-slate-800,
+html:not(.light) .text-gray-900 {
+  color: var(--text-primary) !important;
+}
+
+html:not(.light) .text-slate-700,
+html:not(.light) .text-slate-600,
+html:not(.light) .text-gray-600 {
+  color: var(--text-secondary) !important;
+}
+
+html:not(.light) .text-slate-500,
+html:not(.light) .text-slate-400 {
+  color: var(--text-muted) !important;
+}
+
+html:not(.light) .border-slate-200,
+html:not(.light) .border-slate-300,
+html:not(.light) .border-gray-200 {
+  border-color: var(--border-color) !important;
+}
+
+html:not(.light) input:not([type="checkbox"]):not([type="radio"]),
+html:not(.light) select,
+html:not(.light) textarea {
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+html:not(.light) .bg-emerald-600,
+html:not(.light) .bg-emerald-500 {
+  background-color: var(--accent-primary) !important;
+  color: #101B2B !important;
+}
+
+html:not(.light) .hover\:bg-emerald-700:hover,
+html:not(.light) .hover\:bg-emerald-600:hover {
+  background-color: var(--accent-hover) !important;
+}
+
+html:not(.light) .text-emerald-600,
+html:not(.light) .text-emerald-700 {
+  color: var(--accent-primary) !important;
+}
+
+/* Eliminate white hover rows, light pastel badges, and black text in Dark Navy mode */
+html:not(.light) .hover\:bg-slate-50:hover,
+html:not(.light) .hover\:bg-slate-50\/70:hover,
+html:not(.light) .hover\:bg-slate-50\/80:hover,
+html:not(.light) .hover\:bg-gray-50:hover,
+html:not(.light) .hover\:bg-white:hover {
+  background-color: var(--bg-panel) !important;
+}
+
+html:not(.light) .bg-emerald-50,
+html:not(.light) .bg-amber-50,
+html:not(.light) .bg-sky-50,
+html:not(.light) .bg-blue-50,
+html:not(.light) .bg-rose-50,
+html:not(.light) .bg-red-50 {
+  background-color: var(--bg-panel) !important;
+}
+
+html:not(.light) .text-black,
+html:not(.light) .text-slate-950 {
+  color: var(--text-primary) !important;
+}
+
+/* Catch-all for any translucent white/slate/gray box backgrounds in Dark Navy mode */
+html:not(.light) [class*="bg-white/"],
+html:not(.light) [class*="bg-slate-50"],
+html:not(.light) [class*="bg-slate-100"],
+html:not(.light) [class*="bg-slate-200"],
+html:not(.light) [class*="bg-gray-50"],
+html:not(.light) [class*="bg-gray-100"] {
+  background-color: var(--bg-panel) !important;
+  color: var(--text-primary);
+}
+
+/* Catch-all for any light hex background classes like bg-[#F7FAF8] in Dark Navy mode */
+html:not(.light) [class*="bg-[#F"],
+html:not(.light) [class*="bg-[#f"] {
+  background-color: var(--bg-panel) !important;
+  color: var(--text-primary) !important;
+}
+
+/* PublicLayout & Landing Page Dark Navy (#101B2B / #18263C) Mapping */
+html:not(.light) .bg-stone-50,
+html:not(.light) .bg-stone-100,
+html:not(.light) .bg-stone-200 {
+  background-color: var(--bg-panel) !important;
+  color: var(--text-primary) !important;
+}
+
+html:not(.light) .bg-\[\#050D0C\],
+html:not(.light) .bg-\[\#0D1E1B\] {
+  background-color: var(--bg-page) !important;
+}
+
+/* Landing Page & PublicLayout Warm Gold CTAs + Crisp Header Links in Dark Navy mode */
+html:not(.light) .from-emerald-600,
+html:not(.light) .from-emerald-500 {
+  background-image: linear-gradient(to right, #DCBE7A, #E8CC91) !important;
+  color: #101B2B !important;
+}
+
+html:not(.light) header nav a {
+  color: var(--text-secondary);
+}
+
+html:not(.light) header nav a:hover {
+  color: var(--text-primary);
+}
+
+/* Clean calm Dark Navy (#101B2B) without distracting canvas/particle animations */
+html:not(.light) canvas.pointer-events-none {
+  display: none !important;
+}
+
+html:not(.light) [class*="bg-[#0"] {
+  background-color: var(--bg-page) !important;
+}
+
+html:not(.light) .bg-emerald-400,
+html:not(.light) .from-emerald-400 {
+  background-color: var(--accent-primary) !important;
+  background-image: linear-gradient(to right, #DCBE7A, #E8CC91) !important;
+  color: #101B2B !important;
+}
+
+/* Hide all background canvas animations (HeroAiCoreScene, SectionCanvasBackdrop) */
+section canvas,
+.pointer-events-none canvas {
+  display: none !important;
+}
+
+/* Remove dark-green radial gradients on landing sections; use clean Dark Navy */
+html:not(.light) section {
+  background-color: var(--bg-page) !important;
+  background-image: none !important;
+}
+
+/* Replace all remaining dark-green/emerald/teal tints with Navy & Gold */
+html:not(.light) [class*="bg-emerald-9"],
+html:not(.light) [class*="bg-teal-9"] {
+  background-color: var(--bg-surface) !important;
+}
+
+html:not(.light) [class*="border-emerald-"],
+html:not(.light) [class*="border-teal-"] {
+  border-color: var(--border-color) !important;
+}
+
+html:not(.light) [class*="text-emerald-"],
+html:not(.light) [class*="text-teal-"] {
+  color: var(--accent-primary) !important;
+}
+
+/* Ensure Sign In and all header links are crisp #F5E9D2 on Dark Navy */
+html:not(.light) header a:not([class*="from-emerald"]):not([class*="bg-emerald"]) {
+  color: var(--text-primary) !important;
+}
+
+/* High-contrast readable muted/small text across Landing, Dashboard, and Founder Admin */
+html:not(.light) {
+  --text-secondary: #E2E8F0;
+  --text-muted: #CBD5E1;
+}
+
+html:not(.light) .text-stone-500,
+html:not(.light) .text-stone-600,
+html:not(.light) .text-gray-500,
+html:not(.light) .text-gray-400 {
+  color: #CBD5E1 !important;
+}
+
+/* Logo renders directly on Dark Navy without any cream/white padding box */
+
+/* Refined, smaller, editorial-serif Hero H1 styling */
+section h1 {
+  font-family: var(--font-serif), Georgia, serif;
+  font-size: clamp(2rem, 3.8vw, 3.1rem) !important;
+  line-height: 1.15 !important;
+  letter-spacing: -0.02em;
+  color: #F5E9D2;
+}
+
+/* Recharts Dark Navy & Gold styling (no white hover cursor or white tooltip) */
+html:not(.light) .recharts-tooltip-cursor {
+  fill: rgba(220, 190, 122, 0.08) !important;
+}
+
+html:not(.light) .recharts-default-tooltip {
+  background-color: #101B2B !important;
+  border: 1px solid #304159 !important;
+  border-radius: 10px !important;
+  color: #F5E9D2 !important;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4) !important;
+}
+
+html:not(.light) .recharts-tooltip-label {
+  color: #DCBE7A !important;
+  font-weight: 600 !important;
+}
+
+html:not(.light) .recharts-cartesian-grid line {
+  stroke: #304159 !important;
+  stroke-opacity: 0.45 !important;
+}
+
+/* Warm cream surfaces in Light Mode (no stark pure white) */
+html.light .bg-white,
+html.light .bg-white\/95,
+html.light .bg-white\/90,
+html.light .bg-white\/80 {
+  background-color: var(--bg-surface) !important;
+}
+
+html.light .bg-slate-50,
+html.light .bg-slate-100 {
+  background-color: var(--bg-panel) !important;
+}
+
+/* Catch-all for pastel -50 / -100 boxes and light gradients in Dark Navy mode */
+html:not(.light) [class*="-50/"],
+html:not(.light) [class*="-100/"],
+html:not(.light) [class*="from-slate-50"],
+html:not(.light) [class*="to-white"] {
+  background-color: var(--bg-panel) !important;
+  background-image: none !important;
+  color: var(--text-primary) !important;
 }

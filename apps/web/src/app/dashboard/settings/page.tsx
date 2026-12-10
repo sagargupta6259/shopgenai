@@ -12,6 +12,50 @@ export default function SettingsPage() {
   const [totpCode, setTotpCode] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (user?.id && typeof window !== 'undefined') {
+      setAvatarUrl(localStorage.getItem(`shopgen_avatar_${user.id}`));
+    }
+  }, [user?.id]);
+
+  function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !user?.id) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setErr('Profile photo must be under 10 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const max = 256;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        localStorage.setItem(`shopgen_avatar_${user.id}`, dataUrl);
+        setAvatarUrl(dataUrl);
+        window.dispatchEvent(new Event('shopgen-avatar-updated'));
+        setMsg('Profile photo updated.');
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleRemoveAvatar() {
+    if (!user?.id) return;
+    localStorage.removeItem(`shopgen_avatar_${user.id}`);
+    setAvatarUrl(null);
+    window.dispatchEvent(new Event('shopgen-avatar-updated'));
+    setMsg('Profile photo removed.');
+  }
   const [integrations, setIntegrations] = useState<Record<string, any> | null>(null);
   const [emailDomain, setEmailDomain] = useState<any>(null);
   const [emailLogs, setEmailLogs] = useState<any[]>([]);
@@ -141,8 +185,32 @@ export default function SettingsPage() {
       {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-900">{msg}</div>}
       {err && <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs text-rose-800">{err}</div>}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-2 text-sm">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 text-sm">
         <h2 className="font-bold text-slate-900">Profile</h2>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#DCBE7A]/50 bg-[#3B352D] text-lg font-bold text-[#DCBE7A]">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={user?.fullName || 'Profile'} className="h-full w-full object-cover" />
+            ) : (
+              (user?.fullName || 'S').charAt(0).toUpperCase()
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="cursor-pointer rounded-lg border border-[#DCBE7A]/50 bg-[#DCBE7A] px-3 py-1.5 text-xs font-semibold text-[#101B2B] hover:bg-[#E8CC91]">
+              Upload Photo
+              <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+            </label>
+            {avatarUrl && (
+              <button
+                type="button"
+                onClick={handleRemoveAvatar}
+                className="rounded-lg border border-[#304159] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:text-[#EF4444]"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
         <div className="text-xs text-slate-600">Name: <strong>{user?.fullName}</strong></div>
         <div className="text-xs text-slate-600">Email: <strong>{user?.email}</strong></div>
         <div className="text-xs text-slate-600">Organization: <strong>{user?.activeOrganization?.name}</strong></div>

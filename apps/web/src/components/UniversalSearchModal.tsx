@@ -397,7 +397,7 @@ export function UniversalSearchModal() {
                   key={term}
                   type="button"
                   onClick={() => setQuery(term)}
-                  className="rounded-full bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800 transition"
+                  className="rounded-full bg-[var(--bg-panel)] hover:bg-[var(--accent-muted)] border border-[var(--border-color)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] transition"
                 >
                   {term}
                 </button>

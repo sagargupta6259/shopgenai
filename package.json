@@ -21,6 +21,7 @@
     "prisma:migrate": "npm --workspace=apps/api run prisma:migrate",
     "prisma:deploy": "npm --workspace=apps/api run prisma:deploy",
     "bootstrap:founder": "npm --workspace=apps/api run bootstrap:founder",
+    "founders:setup": "npm --workspace=apps/api run founders:setup",
     "test:api": "npm --workspace=apps/api run test",
     "db:backup": "bash scripts/db-backup.sh",
     "db:restore:verify": "bash scripts/db-restore-verify.sh"
