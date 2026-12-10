@@ -75,11 +75,17 @@ export class EmailService implements OnModuleInit {
       '';
     const emailFrom = process.env.EMAIL_FROM?.trim() || '';
     const emailFromName = process.env.EMAIL_FROM_NAME?.trim() || 'ShopGen AI';
-    const smtpHost = process.env.SMTP_HOST?.trim() || '';
-    const smtpPort = Number(process.env.SMTP_PORT || 587) || 587;
     const smtpUser = process.env.SMTP_USER?.trim() || '';
     const smtpPass = process.env.SMTP_PASS?.trim() || '';
-    const smtpSecure = process.env.SMTP_SECURE === 'true' || smtpPort === 465;
+    const inferredGmailHost =
+      !process.env.SMTP_HOST?.trim() && smtpUser.endsWith('@gmail.com') && smtpPass
+        ? 'smtp.gmail.com'
+        : '';
+    const smtpHost = process.env.SMTP_HOST?.trim() || inferredGmailHost;
+    const defaultPort = inferredGmailHost ? 465 : 587;
+    const smtpPort = Number(process.env.SMTP_PORT || defaultPort) || defaultPort;
+    const smtpSecure =
+      process.env.SMTP_SECURE === 'true' || smtpPort === 465 || Boolean(inferredGmailHost);
 
     let provider: 'resend' | 'brevo' | 'smtp' | 'unconfigured' = 'unconfigured';
     if (providerExplicit === 'brevo' && providerKey && emailFrom) {
@@ -413,9 +419,28 @@ export class EmailService implements OnModuleInit {
         });
         const data: any = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data?.message || `Brevo HTTP ${res.status}`);
+          if (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass) {
+            const fallbackTransporter = nodemailer.createTransport({
+              host: cfg.smtpHost,
+              port: cfg.smtpPort,
+              secure: cfg.smtpSecure,
+              auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
+            });
+            const info = await fallbackTransporter.sendMail({
+              from: fromDisplay,
+              to: input.to,
+              ...(replyTo ? { replyTo } : {}),
+              subject: input.subject,
+              html: input.html,
+              text: input.text,
+            });
+            providerMessageId = info?.messageId ? String(info.messageId) : null;
+          } else {
+            throw new Error(data?.message || `Brevo HTTP ${res.status}`);
+          }
+        } else {
+          providerMessageId = data?.messageId ? String(data.messageId) : null;
         }
-        providerMessageId = data?.messageId ? String(data.messageId) : null;
       } else {
         // SMTP transport (Amazon SES SMTP, Brevo SMTP, custom domain SMTP)
         const transporter = nodemailer.createTransport({

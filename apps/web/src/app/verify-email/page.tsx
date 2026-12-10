@@ -14,7 +14,7 @@ export default function VerifyEmailPage() {
   const [otp, setOtp] = useState('');
   const [token, setToken] = useState('');
   const [cooldown, setCooldown] = useState(0);
-  const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; msg: string; readyToLogin?: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
 
@@ -48,7 +48,7 @@ export default function VerifyEmailPage() {
           mode === 'otp' ? { email: email.trim(), otp: otp.trim() } : { token: token.trim() },
         ),
       });
-      setStatus({ ok: true, msg: res.message });
+      setStatus({ ok: true, msg: res.message, readyToLogin: true });
     } catch (err: any) {
       setStatus({
         ok: false,
@@ -75,7 +75,11 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ email: email.trim() }),
       });
       setCooldown(res.resendCooldownSeconds || 60);
-      setStatus({ ok: true, msg: res.message });
+      setStatus({
+        ok: true,
+        msg: res.message,
+        readyToLogin: Boolean(res.autoVerified),
+      });
     } catch (err: any) {
       setStatus({
         ok: false,
@@ -136,13 +140,23 @@ export default function VerifyEmailPage() {
 
         {status && (
           <div
-            className={`mt-4 rounded-xl border px-4 py-3 text-sm ${
+            className={`mt-4 rounded-xl border px-4 py-3 text-sm space-y-2 ${
               status.ok
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                 : 'border-rose-200 bg-rose-50 text-rose-700'
             }`}
           >
-            {status.msg}
+            <p>{status.msg}</p>
+            {status.readyToLogin && (
+              <div>
+                <Link
+                  href={email ? `/login?email=${encodeURIComponent(email.trim())}` : '/login'}
+                  className="inline-block rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition"
+                >
+                  {hi ? 'अभी साइन इन करें →' : 'Continue to Sign In →'}
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

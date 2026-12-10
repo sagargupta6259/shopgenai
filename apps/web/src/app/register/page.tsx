@@ -22,7 +22,7 @@ export default function RegisterPage() {
   const [verificationState, setVerificationState] = useState<{
     message: string;
     email: string;
-    verified?: boolean;
+    autoVerified?: boolean;
   } | null>(null);
 
   const hasMinLen = password.length >= 8;
@@ -52,6 +52,7 @@ export default function RegisterPage() {
       setVerificationState({
         message: res.message,
         email,
+        autoVerified: Boolean(res.autoVerified),
       });
     } catch (err: any) {
       setError(err.message || 'Registration failed');
@@ -98,12 +99,21 @@ export default function RegisterPage() {
               <p className="text-sm text-slate-800">{verificationState.message}</p>
             </div>
             <div className="text-center text-xs text-stone-600">
-              <Link
-                href={`/verify-email?email=${encodeURIComponent(verificationState.email)}`}
-                className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white font-semibold hover:bg-emerald-700 transition"
-              >
-                {hi ? '6-अंकों के OTP से ईमेल सत्यापित करें →' : 'Verify with 6-Digit Email OTP →'}
-              </Link>
+              {verificationState.autoVerified ? (
+                <Link
+                  href={`/login?email=${encodeURIComponent(verificationState.email)}`}
+                  className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white font-semibold hover:bg-emerald-700 transition"
+                >
+                  {hi ? 'अभी साइन इन करें →' : 'Sign In to Your Workspace →'}
+                </Link>
+              ) : (
+                <Link
+                  href={`/verify-email?email=${encodeURIComponent(verificationState.email)}`}
+                  className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white font-semibold hover:bg-emerald-700 transition"
+                >
+                  {hi ? '6-अंकों के OTP से ईमेल सत्यापित करें →' : 'Verify with 6-Digit Email OTP →'}
+                </Link>
+              )}
             </div>
           </div>
         ) : (

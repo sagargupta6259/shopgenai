@@ -1,4 +1,8 @@
-import 'dotenv/config';
+import * as path from 'path';
+import * as dotenv from 'dotenv';
+dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 import * as argon2 from 'argon2';
 import { PrismaClient } from '@prisma/client';
 
@@ -54,7 +58,7 @@ async function main() {
 
     const founderEmail = process.env.FOUNDER_EMAIL?.trim().toLowerCase();
     const founderPassword = process.env.FOUNDER_PASSWORD;
-    const founderName = process.env.FOUNDER_NAME?.trim() || 'ShopGen AI Founder';
+    const founderName = process.env.FOUNDER_NAME?.trim() || 'Sagar Kumar Gupta';
 
     if (!founderEmail || !founderPassword) {
       console.log('');

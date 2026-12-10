@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -19,6 +19,13 @@ export default function LoginPage() {
   const [needs2fa, setNeeds2fa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qEmail = new URLSearchParams(window.location.search).get('email');
+      if (qEmail) setEmail(qEmail);
+    }
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -71,8 +78,28 @@ export default function LoginPage() {
         </p>
 
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-            {error}
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 space-y-2">
+            <p>{error}</p>
+            {error.includes('/founder/login') && (
+              <div>
+                <Link
+                  href="/founder/login"
+                  className="inline-block rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
+                >
+                  {hi ? 'फ़ाउंडर लॉगिन पर जाएं →' : 'Go to Founder Login →'}
+                </Link>
+              </div>
+            )}
+            {error.toLowerCase().includes('verify your email') && (
+              <div>
+                <Link
+                  href={email ? `/verify-email?email=${encodeURIComponent(email.trim())}` : '/verify-email'}
+                  className="inline-block rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition"
+                >
+                  {hi ? 'ईमेल सत्यापित करें →' : 'Verify Email →'}
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

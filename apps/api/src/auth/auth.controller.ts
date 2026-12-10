@@ -25,16 +25,17 @@ import { JwtAuthGuard } from './guards';
 
 function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
   const isSecure = process.env.COOKIE_SECURE === 'true';
+  const sameSite: 'none' | 'lax' = isSecure ? 'none' : 'lax';
   res.cookie('shopgen_access_token', accessToken, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite,
     secure: isSecure,
     maxAge: 15 * 60 * 1000,
     path: '/',
   });
   res.cookie('shopgen_refresh_token', refreshToken, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite,
     secure: isSecure,
     maxAge: 30 * 24 * 60 * 60 * 1000,
     path: '/',
@@ -129,8 +130,10 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const token = bodyToken || req.cookies?.shopgen_refresh_token;
-    res.clearCookie('shopgen_access_token', { path: '/' });
-    res.clearCookie('shopgen_refresh_token', { path: '/' });
+    const isSecure = process.env.COOKIE_SECURE === 'true';
+    const sameSite: 'none' | 'lax' = isSecure ? 'none' : 'lax';
+    res.clearCookie('shopgen_access_token', { path: '/', sameSite, secure: isSecure });
+    res.clearCookie('shopgen_refresh_token', { path: '/', sameSite, secure: isSecure });
     return this.authService.logout(token);
   }
 
