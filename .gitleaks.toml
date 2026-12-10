@@ -1,0 +1,16 @@
+title = "ShopGen AI Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist .env.example placeholders and specific dummy test fixture lines"
+paths = [
+  '''^\.env\.example$''',
+]
+regexTarget = "line"
+regexes = [
+  '''RAZORPAY_WEBHOOK_SECRET:''',
+  '''process\.env\.TOKEN_ENCRYPTION_KEY\s*=\s*''',
+  '''const rzpSecret\s*=\s*''',
+]
