@@ -70,9 +70,7 @@ export function FounderShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 border-b border-[var(--border-color)] bg-[var(--bg-header)]/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 md:px-8">
           <div className="flex items-center gap-3">
-            <Link href="/founder/dashboard" className="flex items-center gap-2">
-              <BrandLogo compact />
-            </Link>
+            <BrandLogo href="/founder/dashboard" compact />
             <span className="hidden items-center gap-1 whitespace-nowrap rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)] xl:inline-flex">
               <ShieldCheck className="h-3.5 w-3.5" />
               Founder Admin

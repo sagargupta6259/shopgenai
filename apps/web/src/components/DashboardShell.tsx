@@ -135,9 +135,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 border-b border-[var(--border-color)] bg-[var(--bg-header)]/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 md:px-8">
           {/* Left: Logo */}
-          <Link href="/dashboard" className="flex shrink-0 items-center gap-2.5">
-            <BrandLogo compact />
-          </Link>
+          <BrandLogo href="/dashboard" compact />
 
           {/* Center: 6-Item Horizontal Pill Nav (Desktop) */}
           <nav
