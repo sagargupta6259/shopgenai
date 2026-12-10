@@ -49,6 +49,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     setSelectedBusinessId,
     setSelectedStoreId,
     loading,
+    logout,
   } = useDashboard();
 
   const activeBusiness = businesses.find((b) => b.id === selectedBusinessId) || businesses[0];
@@ -97,9 +98,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const handleSignOut = () => {
-    clearClientTokens();
-    router.push('/login');
+  const handleSignOut = async () => {
+    await logout();
   };
 
   const primaryNav = [
@@ -128,6 +128,19 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     href === '/dashboard' ? pathname === '/dashboard' : pathname?.startsWith(href);
 
   const isMoreActive = moreItems.some((item) => isActive(item.href));
+
+  if (loading || !user || user.globalRole === 'FOUNDER_SUPER_ADMIN') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] text-[var(--text-primary)]">
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-8 py-6 shadow-xl">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--accent-primary)] border-t-transparent" />
+          <p className="text-xs font-medium text-[var(--text-secondary)]">
+            {hi ? 'सुरक्षित सत्र सत्यापित किया जा रहा है…' : 'Verifying secure workspace session…'}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] transition-colors duration-200">

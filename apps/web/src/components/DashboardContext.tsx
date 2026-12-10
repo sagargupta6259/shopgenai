@@ -210,12 +210,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           );
         }
       }
-    } catch (err: any) {
-      const status = Number(err?.status || 0);
-      if (status === 401 || status === 403 || status === 404 || status === 0) {
-        clearClientTokens();
-        router.replace('/login');
-      }
+    } catch {
+      clearClientTokens();
+      router.replace('/login');
     } finally {
       setLoading(false);
     }
@@ -238,8 +235,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   }, [refreshProfile]);
 
   const logout = async () => {
+    const refreshToken =
+      typeof window !== 'undefined' ? localStorage.getItem('shopgen_refresh_token') : null;
     try {
-      await apiFetch('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+      await apiFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+      });
     } catch {
       // ignore
     }
@@ -248,7 +250,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('shopgen_selected_store_id');
     }
     clearClientTokens();
-    router.push('/login');
+    router.replace('/login');
   };
 
   const businesses = user?.activeOrganization?.businesses || [];

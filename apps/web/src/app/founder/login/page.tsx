@@ -20,6 +20,12 @@ export default function FounderLoginPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const reason = new URLSearchParams(window.location.search).get('reason');
+      if (reason === 'founder_only') {
+        setError('Founder Super Admin authentication is required to access Founder Control Plane routes.');
+      }
+    }
     apiFetch<{ initialized: boolean }>('/auth/founder/status')
       .then((res) => setInitialized(res.initialized))
       .catch(() => setInitialized(true));

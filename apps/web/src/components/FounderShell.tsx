@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { FounderSearchModal } from './FounderSearchModal';
-import { clearClientTokens } from '@/lib/api';
+import { apiFetch, clearClientTokens } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 
 export function FounderShell({ children }: { children: React.ReactNode }) {
@@ -60,9 +60,19 @@ export function FounderShell({ children }: { children: React.ReactNode }) {
     { href: '/founder/settings', label: hi ? 'सेटिंग्स' : 'Settings', icon: Settings },
   ];
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    const refreshToken =
+      typeof window !== 'undefined' ? localStorage.getItem('shopgen_refresh_token') : null;
+    try {
+      await apiFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+      });
+    } catch {
+      // ignore network error during logout cleanup
+    }
     clearClientTokens();
-    router.push('/founder/login');
+    router.replace('/founder/login');
   };
 
   return (
