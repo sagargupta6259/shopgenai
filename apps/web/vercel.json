@@ -1,4 +1,4 @@
 {
-  "installCommand": "cd ../.. && npm ci --workspace=apps/web --include-workspace-root",
-  "buildCommand": "cd ../.. && npm --workspace=apps/web run build"
+  "installCommand": "npm install --legacy-peer-deps",
+  "buildCommand": "npm run build"
 }
