@@ -11,6 +11,8 @@ services:
         value: production
       - key: PORT
         value: "4000"
+      - key: CORS_ORIGIN
+        value: https://web-omega-gules-86.vercel.app
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
