@@ -2,10 +2,18 @@
  * Shared origin allowlist and cross-site request origin check for cookie-authenticated endpoints.
  */
 export function getAllowedOrigins(): string[] {
-  return (process.env.CORS_ORIGIN || 'http://localhost:3000')
+  const configured = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+  return Array.from(
+    new Set([
+      ...configured,
+      'http://localhost:3000',
+      'https://shopgenai.sg6259151.workers.dev',
+      'https://web-omega-gules-86.vercel.app',
+    ]),
+  );
 }
 
 export function isOriginAllowed(origin: string): boolean {
