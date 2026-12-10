@@ -512,13 +512,15 @@ export default function AdvertisingPage() {
 
       {/* Permanent Business Billing Separation Banner + Quota Meter */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 flex items-start gap-3">
-          <ShieldCheck className="w-5 h-5 text-indigo-700 shrink-0 mt-0.5" />
-          <div className="text-xs text-indigo-950 space-y-1">
-            <div className="font-bold">
-              Owner Budget Protection & Separate Ad Spend
+        <div className="lg:col-span-2 rounded-2xl border border-[#DCBE7A]/40 bg-[var(--bg-surface)] p-4 flex items-start gap-3 shadow-xs">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DCBE7A]/35 bg-[#DCBE7A]/15">
+            <ShieldCheck className="w-5 h-5 text-[var(--accent-primary)]" />
+          </div>
+          <div className="text-xs space-y-1">
+            <div className="text-sm font-bold text-[var(--text-primary)]">
+              Owner Budget Protection &amp; Separate Ad Spend
             </div>
-            <p className="text-indigo-900/90 leading-relaxed">
+            <p className="text-[var(--text-secondary)] leading-relaxed">
               ShopGen AI never auto-spends money or publishes live ads without explicit Business Owner authorization. External ad spend is billed strictly to your own connected Meta / Google ad account — separate from your ₹299/month ShopGen AI subscription.
             </p>
           </div>

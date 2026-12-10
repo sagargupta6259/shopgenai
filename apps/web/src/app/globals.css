@@ -468,8 +468,111 @@ html.light .bg-slate-100 {
 html:not(.light) [class*="-50/"],
 html:not(.light) [class*="-100/"],
 html:not(.light) [class*="from-slate-50"],
-html:not(.light) [class*="to-white"] {
+html:not(.light) [class*="to-white"],
+html:not(.light) .bg-indigo-50,
+html:not(.light) .bg-indigo-100,
+html:not(.light) .bg-violet-50,
+html:not(.light) .bg-violet-100,
+html:not(.light) .bg-purple-50,
+html:not(.light) .bg-purple-100,
+html:not(.light) .bg-amber-100,
+html:not(.light) .bg-rose-100,
+html:not(.light) .bg-red-100,
+html:not(.light) .bg-blue-100,
+html:not(.light) .bg-sky-100,
+html:not(.light) .bg-orange-50,
+html:not(.light) .bg-yellow-50 {
   background-color: var(--bg-panel) !important;
   background-image: none !important;
   color: var(--text-primary) !important;
+}
+
+/* High-contrast callout, badge, and alert text on Dark Navy (#18263C / #213149) surfaces */
+html:not(.light) [class*="text-indigo-9"],
+html:not(.light) [class*="text-indigo-8"],
+html:not(.light) [class*="text-violet-9"],
+html:not(.light) [class*="text-violet-8"],
+html:not(.light) [class*="text-purple-9"],
+html:not(.light) [class*="text-purple-8"] {
+  color: #F5E9D2 !important;
+}
+
+html:not(.light) [class*="text-indigo-7"],
+html:not(.light) [class*="text-indigo-6"],
+html:not(.light) [class*="text-violet-7"],
+html:not(.light) [class*="text-violet-6"],
+html:not(.light) [class*="text-purple-7"],
+html:not(.light) [class*="text-purple-6"] {
+  color: var(--accent-primary) !important;
+}
+
+html:not(.light) [class*="border-indigo-2"],
+html:not(.light) [class*="border-indigo-3"],
+html:not(.light) [class*="border-violet-2"],
+html:not(.light) [class*="border-purple-2"] {
+  border-color: rgba(220, 190, 122, 0.42) !important;
+}
+
+html:not(.light) .bg-indigo-600,
+html:not(.light) .bg-indigo-500 {
+  background-color: var(--accent-primary) !important;
+  color: #101B2B !important;
+}
+
+html:not(.light) .hover\:bg-indigo-700:hover,
+html:not(.light) .hover\:bg-indigo-600:hover {
+  background-color: var(--accent-hover) !important;
+  color: #101B2B !important;
+}
+
+html:not(.light) [class*="text-blue-9"],
+html:not(.light) [class*="text-blue-8"],
+html:not(.light) [class*="text-blue-7"],
+html:not(.light) [class*="text-sky-9"],
+html:not(.light) [class*="text-sky-8"],
+html:not(.light) [class*="text-sky-7"],
+html:not(.light) [class*="text-cyan-9"],
+html:not(.light) [class*="text-cyan-8"],
+html:not(.light) [class*="text-cyan-7"] {
+  color: #BAE6FD !important;
+}
+
+html:not(.light) [class*="border-blue-2"],
+html:not(.light) [class*="border-sky-2"],
+html:not(.light) [class*="border-cyan-2"] {
+  border-color: rgba(125, 211, 252, 0.38) !important;
+}
+
+html:not(.light) [class*="text-amber-9"],
+html:not(.light) [class*="text-amber-8"],
+html:not(.light) [class*="text-amber-7"],
+html:not(.light) [class*="text-orange-9"],
+html:not(.light) [class*="text-orange-8"],
+html:not(.light) [class*="text-orange-7"],
+html:not(.light) [class*="text-yellow-9"],
+html:not(.light) [class*="text-yellow-8"],
+html:not(.light) [class*="text-yellow-7"] {
+  color: #FDE68A !important;
+}
+
+html:not(.light) [class*="border-amber-2"],
+html:not(.light) [class*="border-amber-3"],
+html:not(.light) [class*="border-orange-2"] {
+  border-color: rgba(251, 191, 36, 0.42) !important;
+}
+
+html:not(.light) [class*="text-rose-9"],
+html:not(.light) [class*="text-rose-8"],
+html:not(.light) [class*="text-rose-7"],
+html:not(.light) [class*="text-red-9"],
+html:not(.light) [class*="text-red-8"],
+html:not(.light) [class*="text-red-7"] {
+  color: #FECDD3 !important;
+}
+
+html:not(.light) [class*="border-rose-2"],
+html:not(.light) [class*="border-rose-3"],
+html:not(.light) [class*="border-red-2"],
+html:not(.light) [class*="border-red-3"] {
+  border-color: rgba(251, 113, 133, 0.45) !important;
 }
