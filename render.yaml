@@ -12,7 +12,7 @@ services:
       - key: PORT
         value: "4000"
       - key: CORS_ORIGIN
-        value: https://web-omega-gules-86.vercel.app
+        value: https://shopgenai.sg6259151.workers.dev,https://web-omega-gules-86.vercel.app
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET

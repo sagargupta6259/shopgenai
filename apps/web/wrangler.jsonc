@@ -7,5 +7,9 @@
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
+  },
+  "vars": {
+    "NEXT_PUBLIC_API_URL": "https://shopgen-ai-api.onrender.com/api",
+    "BACKEND_INTERNAL_URL": "https://shopgen-ai-api.onrender.com"
   }
 }
