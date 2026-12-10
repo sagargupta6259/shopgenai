@@ -21,6 +21,9 @@ export const metadata: Metadata = {
     shortcut: '/shopgen-favicon.svg',
     apple: '/shopgen-favicon.svg',
   },
+  other: {
+    'facebook-domain-verification': 'n3sauhndyt2o347hlt68ok9pe4mb7h',
+  },
 };
 
 export default function RootLayout({
