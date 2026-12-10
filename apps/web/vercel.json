@@ -1,0 +1,4 @@
+{
+  "installCommand": "cd ../.. && npm ci --workspace=apps/web --include-workspace-root",
+  "buildCommand": "cd ../.. && npm --workspace=apps/web run build"
+}
