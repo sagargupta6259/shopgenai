@@ -24,7 +24,7 @@ COPY --from=builder /app/apps/api/package.json ./apps/api/
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
 
-RUN mkdir -p /app/apps/api/uploads && chown -R nestjs:nodejs /app/apps/api/uploads
+RUN mkdir -p /app/uploads /app/apps/api/uploads && chown -R nestjs:nodejs /app/uploads /app/apps/api/uploads
 
 USER nestjs
 EXPOSE 4000
