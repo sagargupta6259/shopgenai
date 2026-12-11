@@ -1,7 +1,9 @@
 import type { MetadataRoute } from 'next';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://example.com').replace(/\/$/, '');
+  const baseUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL || 'https://shopgenai.sg6259151.workers.dev'
+  ).replace(/\/$/, '');
   const now = new Date();
   const routes = [
     '/',
@@ -13,6 +15,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/privacy',
     '/terms',
     '/refund-policy',
+    '/shipping-policy',
     '/subscription-policy',
     '/cookies',
     '/acceptable-use',

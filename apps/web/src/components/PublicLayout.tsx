@@ -3,7 +3,8 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Menu, X, Globe, ArrowRight, Mail, MapPin } from 'lucide-react';
+import { Menu, X, Globe, ArrowRight, Mail, MapPin, Phone } from 'lucide-react';
+import { BUSINESS_INFO } from '@/lib/business-info';
 
 function InstagramBrandIcon({ className = 'h-6 w-6' }: { className?: string }) {
   return (
@@ -205,8 +206,10 @@ export function PublicFooter() {
             <ul className="space-y-2.5 text-sm text-slate-400">
               <li><Link href="/login" className="hover:text-emerald-300 transition-colors">{t('footerCustomerLogin')}</Link></li>
               <li><Link href="/register" className="hover:text-emerald-300 transition-colors">{t('footerFreeTrial')}</Link></li>
+              <li><Link href="/terms" className="hover:text-emerald-300 transition-colors">{lang === 'hi' ? 'नियम और शर्तें' : 'Terms & Conditions'}</Link></li>
               <li><Link href="/privacy" className="hover:text-emerald-300 transition-colors">{t('footerPrivacy')}</Link></li>
-              <li><Link href="/terms" className="hover:text-emerald-300 transition-colors">{t('footerTerms')}</Link></li>
+              <li><Link href="/refund-policy" className="hover:text-emerald-300 transition-colors">{lang === 'hi' ? 'रिफंड और कैंसलेशन नीति' : 'Refund & Cancellation Policy'}</Link></li>
+              <li><Link href="/shipping-policy" className="hover:text-emerald-300 transition-colors">{lang === 'hi' ? 'शिपिंग और डिलीवरी नीति' : 'Shipping & Delivery Policy'}</Link></li>
             </ul>
           </div>
 
@@ -218,16 +221,25 @@ export function PublicFooter() {
             <ul className="space-y-3 text-sm">
               <li>
                 <a
-                  href="mailto:shopgenai31@gmail.com"
+                  href={`mailto:${BUSINESS_INFO.supportEmail}`}
                   className="inline-flex items-center gap-2.5 text-slate-300 hover:text-emerald-300 transition-colors"
                 >
                   <Mail className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-                  <span>shopgenai31@gmail.com</span>
+                  <span>{BUSINESS_INFO.supportEmail}</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href={`tel:${BUSINESS_INFO.supportPhoneTel}`}
+                  className="inline-flex items-center gap-2.5 text-slate-300 hover:text-emerald-300 transition-colors"
+                >
+                  <Phone className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                  <span>{BUSINESS_INFO.supportPhoneDisplay}</span>
                 </a>
               </li>
               <li className="inline-flex items-start gap-2.5 text-slate-400">
                 <MapPin className="h-4 w-4 shrink-0 text-teal-400 mt-0.5" aria-hidden="true" />
-                <span>Koderma, Jharkhand, India</span>
+                <span>{BUSINESS_INFO.registeredAddress}</span>
               </li>
             </ul>
 
@@ -263,7 +275,7 @@ export function PublicFooter() {
         </div>
 
         <div className="mt-10 border-t border-emerald-950/70 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 text-center sm:text-left">
-          <p>© 2026 ShopGen AI. All rights reserved.</p>
+          <p>© 2026 {BUSINESS_INFO.businessName} (Proprietor: {BUSINESS_INFO.proprietor} • Udyam: {BUSINESS_INFO.udyamNumber}). All rights reserved.</p>
           <p className="text-slate-500">
             {t('footerSupportNote')}
           </p>
