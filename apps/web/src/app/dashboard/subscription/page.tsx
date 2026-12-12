@@ -28,11 +28,11 @@ declare global {
 interface ActiveDynamicOrder {
   orderId: string;
   razorpayOrderId: string;
-  qrCodeId: string;
-  qrImageUrl: string;
+  qrCodeId: string | null;
+  qrImageUrl: string | null;
   amountInr: number;
   expiresAt: string;
-  status: 'PENDING' | 'CAPTURED' | 'EXPIRED' | 'FAILED';
+  status: 'PENDING' | 'CAPTURED' | 'EXPIRED' | 'FAILED' | 'CANCELLED';
   razorpayKeyId?: string | null;
 }
 
@@ -46,6 +46,12 @@ export default function SubscriptionPage() {
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [autoRenewConsent, setAutoRenewConsent] = useState(false);
   const [creatingRecurring, setCreatingRecurring] = useState(false);
+  const [creatingInstamojo, setCreatingInstamojo] = useState(false);
+  const [verifyingInstamojo, setVerifyingInstamojo] = useState(false);
+  const [mockInstamojoReq, setMockInstamojoReq] = useState<{
+    orderId: string;
+    paymentRequestId: string;
+  } | null>(null);
   const [exportingData, setExportingData] = useState(false);
   const [milestoneKey, setMilestoneKey] = useState(0);
   const [msg, setMsg] = useState('');
@@ -71,6 +77,48 @@ export default function SubscriptionPage() {
   useEffect(() => {
     loadSubscription().catch((e: any) => setErr(e?.message || 'Could not load subscription status'));
   }, []);
+
+  // Automatically verify Instamojo callback query params on return redirect
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const qs = new URLSearchParams(window.location.search);
+    const paymentId = qs.get('payment_id');
+    const paymentRequestId = qs.get('payment_request_id');
+    const mockCheckout = qs.get('mockCheckout');
+    const orderId = qs.get('orderId') || '';
+
+    if (mockCheckout === '1' && paymentRequestId) {
+      setMockInstamojoReq({ orderId, paymentRequestId });
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+
+    if (paymentId && paymentRequestId) {
+      setVerifyingInstamojo(true);
+      setErr('');
+      apiFetch('/billing/instamojo/verify', {
+        method: 'POST',
+        body: JSON.stringify({ paymentRequestId, paymentId }),
+      })
+        .then(async (res) => {
+          setMilestoneKey((k) => k + 1);
+          setMsg(
+            res?.message ||
+              'Instamojo payment verified! One month of ShopGen AI All Access is now active.',
+          );
+          await loadSubscription();
+          await refreshProfile();
+        })
+        .catch((e: any) => {
+          setErr(e?.message || 'Instamojo payment could not be verified.');
+          loadSubscription().catch(() => {});
+        })
+        .finally(() => {
+          setVerifyingInstamojo(false);
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    }
+  }, [loadSubscription, refreshProfile]);
 
   // Live expiry countdown
   useEffect(() => {
@@ -163,8 +211,38 @@ export default function SubscriptionPage() {
     }
   }
 
+  async function reportCheckoutOutcome(
+    orderOrSubscriptionId: string,
+    outcome: 'FAILED' | 'CANCELLED',
+    reason?: string,
+    gatewayPaymentId?: string,
+  ) {
+    try {
+      await apiFetch('/billing/checkout-event', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderOrSubscriptionId,
+          outcome,
+          reason,
+          gatewayPaymentId,
+        }),
+      });
+    } catch {
+      // Best-effort client telemetry; signed webhooks & server fetch remain source of truth
+    }
+  }
+
   async function openRazorpayModalForOrder() {
-    if (!activeOrder?.razorpayOrderId || !activeOrder.razorpayKeyId) return;
+    const publicKeyId =
+      activeOrder?.razorpayKeyId ||
+      subData?.razorpayKeyId ||
+      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+      '';
+    if (!activeOrder?.razorpayOrderId || !publicKeyId) return;
+    if (publicKeyId.startsWith('rzp_live_')) {
+      setErr('Live Razorpay keys are blocked while Test Mode is active.');
+      return;
+    }
     setErr('');
     try {
       await new Promise<void>((resolve, reject) => {
@@ -177,12 +255,24 @@ export default function SubscriptionPage() {
       });
 
       const rzp = new window.Razorpay({
-        key: activeOrder.razorpayKeyId,
+        key: publicKeyId,
         amount: 29900,
         currency: 'INR',
         name: 'ShopGen AI',
         description: `ShopGen AI All Access — ${activeOrder.orderId}`,
         order_id: activeOrder.razorpayOrderId,
+        modal: {
+          ondismiss: async () => {
+            await reportCheckoutOutcome(
+              activeOrder.razorpayOrderId,
+              'CANCELLED',
+              'Customer closed Razorpay Checkout modal',
+            );
+            setActiveOrder((prev) => (prev ? { ...prev, status: 'CANCELLED' } : null));
+            setErr('Payment checkout was cancelled. No amount was charged.');
+            await loadSubscription();
+          },
+        },
         handler: async (response: any) => {
           await apiFetch('/billing/verify-payment', {
             method: 'POST',
@@ -193,10 +283,24 @@ export default function SubscriptionPage() {
             }),
           });
           setActiveOrder((prev) => (prev ? { ...prev, status: 'CAPTURED' } : null));
-          setMsg('Payment verified! ShopGen AI All Access is now active.');
+          setMilestoneKey((k) => k + 1);
+          setMsg('Payment verified! ShopGen AI All Access (₹299/month) is now active.');
           await loadSubscription();
           await refreshProfile();
         },
+      });
+      rzp.on('payment.failed', async (resp: any) => {
+        const failDesc =
+          resp?.error?.description || resp?.error?.reason || 'Payment failed in Razorpay Checkout';
+        await reportCheckoutOutcome(
+          activeOrder.razorpayOrderId,
+          'FAILED',
+          failDesc,
+          resp?.error?.metadata?.payment_id,
+        );
+        setActiveOrder((prev) => (prev ? { ...prev, status: 'FAILED' } : null));
+        setErr(`Payment failed: ${failDesc}`);
+        await loadSubscription();
       });
       rzp.open();
     } catch (e: any) {
@@ -234,7 +338,16 @@ export default function SubscriptionPage() {
         method: 'POST',
         body: JSON.stringify({ consentGiven: true, autoRenewConsent: true }),
       });
-      if (res.razorpayKeyId && res.razorpaySubscriptionId) {
+      const publicKeyId =
+        res.razorpayKeyId ||
+        subData?.razorpayKeyId ||
+        process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+        '';
+      if (publicKeyId && res.razorpaySubscriptionId) {
+        if (publicKeyId.startsWith('rzp_live_')) {
+          setErr('Live Razorpay keys are blocked while Test Mode is active.');
+          return;
+        }
         await new Promise<void>((resolve, reject) => {
           if (window.Razorpay) return resolve();
           const s = document.createElement('script');
@@ -244,10 +357,21 @@ export default function SubscriptionPage() {
           document.body.appendChild(s);
         });
         const rzp = new window.Razorpay({
-          key: res.razorpayKeyId,
+          key: publicKeyId,
           subscription_id: res.razorpaySubscriptionId,
           name: 'ShopGen AI',
           description: 'ShopGen AI All Access — ₹299/month Auto-Renew',
+          modal: {
+            ondismiss: async () => {
+              await reportCheckoutOutcome(
+                res.razorpaySubscriptionId,
+                'CANCELLED',
+                'Customer closed recurring subscription Checkout modal',
+              );
+              setErr('Subscription checkout was cancelled. No mandate or payment was charged.');
+              await loadSubscription();
+            },
+          },
           handler: async (response: any) => {
             await apiFetch('/billing/verify-subscription', {
               method: 'POST',
@@ -263,6 +387,18 @@ export default function SubscriptionPage() {
             await refreshProfile();
           },
         });
+        rzp.on('payment.failed', async (resp: any) => {
+          const failDesc =
+            resp?.error?.description || resp?.error?.reason || 'Subscription authorization failed';
+          await reportCheckoutOutcome(
+            res.razorpaySubscriptionId,
+            'FAILED',
+            failDesc,
+            resp?.error?.metadata?.payment_id,
+          );
+          setErr(`Subscription payment failed: ${failDesc}`);
+          await loadSubscription();
+        });
         rzp.open();
       } else {
         setMsg(`Recurring subscription ${res.razorpaySubscriptionId} staged cleanly.`);
@@ -272,6 +408,78 @@ export default function SubscriptionPage() {
       setErr(e?.message || 'Could not initiate Razorpay recurring subscription');
     } finally {
       setCreatingRecurring(false);
+    }
+  }
+
+  async function handleInstamojoCheckout() {
+    setErr('');
+    setMsg('');
+    if (!consentGiven) {
+      setErr('Please check the explicit consent box before initiating a ₹299 Instamojo payment.');
+      return;
+    }
+    setCreatingInstamojo(true);
+    try {
+      const res = await apiFetch('/billing/instamojo/payment-request', {
+        method: 'POST',
+        body: JSON.stringify({ consentGiven: true }),
+      });
+      if (res.mockMode) {
+        setMockInstamojoReq({
+          orderId: res.orderId,
+          paymentRequestId: res.paymentRequestId,
+        });
+        setMsg(
+          `Local Instamojo Mock Order ${res.orderId} ready (₹299 / 1 month manual renewal). Use the local test simulator below.`,
+        );
+        await loadSubscription();
+      } else if (res.checkoutUrl) {
+        window.location.href = res.checkoutUrl;
+      }
+    } catch (e: any) {
+      setErr(e?.message || 'Could not initiate Instamojo payment request');
+    } finally {
+      setCreatingInstamojo(false);
+    }
+  }
+
+  async function handleMockInstamojoSimulate(outcome: 'Credit' | 'Failed' | 'CANCELLED') {
+    if (!mockInstamojoReq) return;
+    setVerifyingInstamojo(true);
+    setErr('');
+    setMsg('');
+    try {
+      if (outcome === 'CANCELLED') {
+        await reportCheckoutOutcome(
+          mockInstamojoReq.paymentRequestId,
+          'CANCELLED',
+          'Customer cancelled local mock Instamojo checkout',
+        );
+        setMockInstamojoReq(null);
+        setErr('Instamojo mock checkout cancelled. No payment was charged.');
+        await loadSubscription();
+        return;
+      }
+      const mockPaymentId = `MOJO_MOCK_${Date.now()}`;
+      const res = await apiFetch('/billing/instamojo/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentRequestId: mockInstamojoReq.paymentRequestId,
+          paymentId: mockPaymentId,
+          mockOutcome: outcome,
+        }),
+      });
+      setMockInstamojoReq(null);
+      setMilestoneKey((k) => k + 1);
+      setMsg(res.message || 'Mock Instamojo payment verified for 1 month (₹299)!');
+      await loadSubscription();
+      await refreshProfile();
+    } catch (e: any) {
+      setMockInstamojoReq(null);
+      setErr(e?.message || 'Mock Instamojo payment failed');
+      await loadSubscription();
+    } finally {
+      setVerifyingInstamojo(false);
     }
   }
 
@@ -359,7 +567,7 @@ export default function SubscriptionPage() {
                 {subData?.autoRenewEnabled ? ' • Auto-Renew ON' : ''}
               </p>
             )}
-            {subData?.lastFailureReason && (
+            {subData?.status !== 'ACTIVE' && subData?.lastFailureReason && (
               <p className="mt-1 text-xs text-rose-700 font-medium">
                 Last Payment Issue: {subData.lastFailureReason}
               </p>
@@ -385,7 +593,11 @@ export default function SubscriptionPage() {
         {subData?.status === 'ACTIVE' && (
           <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-              <ShieldCheck className="h-4 w-4" /> Active Paid Subscription (Auto-verified via Razorpay)
+              <ShieldCheck className="h-4 w-4" />{' '}
+              {(subData?.payments || []).find((p: any) => p.status === 'CAPTURED')?.provider ===
+              'INSTAMOJO'
+                ? 'Active Paid Subscription (Server-verified via Instamojo • Manual Monthly Renewal)'
+                : 'Active Paid Subscription (Auto-verified via Razorpay)'}
             </span>
             <button
               type="button"
@@ -431,24 +643,84 @@ export default function SubscriptionPage() {
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex items-start gap-3">
               <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-bold">Payment Gateway Configuration Required</div>
+                <div className="font-bold">
+                  {subData.instamojoMode === 'LIVE_DISABLED_PENDING_APPROVAL'
+                    ? 'Instamojo Credentials Loaded — Live Payments Locked Pending Approval'
+                    : 'Payment Gateway Configuration Required'}
+                </div>
                 <p>
-                  Dynamic UPI QR generation requires live or test Razorpay Merchant API credentials (
-                  <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and{' '}
-                  <code>RAZORPAY_WEBHOOK_SECRET</code>) in the backend environment. Personal static QR codes are disabled because they cannot perform automatic order-bound verification.
+                  {subData.instamojoMode === 'LIVE_DISABLED_PENDING_APPROVAL' ? (
+                    <>
+                      Instamojo API credentials are configured on the backend, and live transactions are safely disabled (<code>INSTAMOJO_LIVE_ENABLED=false</code>) until production activation is approved. Set <code>INSTAMOJO_MOCK_MODE=true</code> locally to test mock payments without real charges.
+                    </>
+                  ) : (
+                    <>
+                      Configure Instamojo (<code>INSTAMOJO_API_KEY</code>, <code>INSTAMOJO_AUTH_TOKEN</code>, <code>INSTAMOJO_PRIVATE_SALT</code>) or Razorpay Merchant API credentials in the backend environment to enable server-verified ₹299/month checkout.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
           )}
 
-          {!activeOrder || activeOrder.status === 'EXPIRED' || activeOrder.status === 'FAILED' ? (
+          {verifyingInstamojo && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+              <RefreshCw className="h-4 w-4 animate-spin" />
+              Verifying Instamojo ₹299 payment status securely with backend…
+            </div>
+          )}
+
+          {mockInstamojoReq && subData?.instamojoMockMode && (
+            <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 text-xs space-y-3">
+              <div className="font-bold text-slate-900">
+                Local Instamojo Sandbox Simulator — Order {mockInstamojoReq.orderId} (₹299.00 • Manual Monthly Renewal)
+              </div>
+              <p className="text-slate-600">
+                Simulate an Instamojo return callback locally without initiating any real transaction:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={verifyingInstamojo}
+                  onClick={() => handleMockInstamojoSimulate('Credit')}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  Simulate Successful ₹299 Payment (Credit)
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingInstamojo}
+                  onClick={() => handleMockInstamojoSimulate('Failed')}
+                  className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  Simulate Failed Payment
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingInstamojo}
+                  onClick={() => handleMockInstamojoSimulate('CANCELLED')}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Simulate Cancelled Checkout
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!activeOrder ||
+          activeOrder.status === 'EXPIRED' ||
+          activeOrder.status === 'FAILED' ||
+          activeOrder.status === 'CANCELLED' ? (
             <div className="space-y-4">
-              {activeOrder && (activeOrder.status === 'EXPIRED' || activeOrder.status === 'FAILED') && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-                  Previous payment order <strong>{activeOrder.orderId}</strong> is{' '}
-                  <strong>{activeOrder.status}</strong>. Generate a fresh payment order below to try again.
-                </div>
-              )}
+              {activeOrder &&
+                (activeOrder.status === 'EXPIRED' ||
+                  activeOrder.status === 'FAILED' ||
+                  activeOrder.status === 'CANCELLED') && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+                    Previous payment order <strong>{activeOrder.orderId}</strong> is{' '}
+                    <strong>{activeOrder.status}</strong>. Generate a fresh payment order below to try again.
+                  </div>
+                )}
 
               <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
                 <input
@@ -478,21 +750,35 @@ export default function SubscriptionPage() {
               <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
-                  disabled={creatingOrder || !subData?.gatewayConfigured}
-                  onClick={handleGenerateDynamicOrder}
+                  disabled={creatingInstamojo || !subData?.instamojoConfigured}
+                  onClick={handleInstamojoCheckout}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3.5 text-sm font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50 transition"
+                >
+                  <CreditCard className="h-4 w-4" />
+                  {creatingInstamojo
+                    ? 'Creating Instamojo Order...'
+                    : subData?.instamojoMockMode
+                      ? 'Pay ₹299 (1 Month) via Instamojo (Mock Test)'
+                      : 'Pay ₹299 (1 Month) via Instamojo'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={creatingOrder || !subData?.razorpayConfigured}
+                  onClick={handleGenerateDynamicOrder}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-white px-5 py-3.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 transition"
                 >
                   <QrCode className="h-4 w-4" />
                   {creatingOrder
                     ? 'Creating Order & Dynamic QR...'
                     : activeOrder
-                      ? 'Generate New Payment Order (₹299)'
+                      ? 'Generate New Razorpay Order (₹299)'
                       : 'Pay Once via ₹299 Dynamic UPI QR'}
                 </button>
 
                 <button
                   type="button"
-                  disabled={creatingRecurring || !subData?.gatewayConfigured}
+                  disabled={creatingRecurring || !subData?.razorpayConfigured}
                   onClick={handleRecurringSubscription}
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-white px-5 py-3.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 transition"
                 >
@@ -500,6 +786,9 @@ export default function SubscriptionPage() {
                   {creatingRecurring ? 'Authorizing Auto-Renew...' : 'Subscribe Monthly Auto-Renew (₹299)'}
                 </button>
               </div>
+              <p className="text-[11px] text-slate-500">
+                Instamojo payments activate <strong>1 month</strong> of paid ShopGen AI All Access after server-side payment verification (manual monthly renewal — no automatic debit).
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
@@ -518,7 +807,10 @@ export default function SubscriptionPage() {
                     />
                   </div>
                 ) : (
-                  <div className="py-12 text-xs text-slate-500">QR image unavailable</div>
+                  <div className="py-8 px-3 text-xs text-slate-600 space-y-2">
+                    <div className="font-semibold text-slate-900">Razorpay Checkout Order Ready</div>
+                    <p>Click &ldquo;Open Razorpay Checkout&rdquo; to test Card, Netbanking, or UPI (<code>success@razorpay</code> / <code>failure@razorpay</code>).</p>
+                  </div>
                 )}
 
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-bold text-amber-800">
@@ -562,7 +854,9 @@ export default function SubscriptionPage() {
                     {checkingStatus ? 'Checking Gateway...' : 'Check Payment Status'}
                   </button>
 
-                  {activeOrder.razorpayKeyId && (
+                  {(activeOrder.razorpayKeyId ||
+                    subData?.razorpayKeyId ||
+                    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID) && (
                     <button
                       type="button"
                       onClick={openRazorpayModalForOrder}

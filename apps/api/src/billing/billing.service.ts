@@ -20,6 +20,9 @@ import { notifyFounders } from '../common/founder-notify.util';
 import { IntegrationDiagnosticsService } from '../integrations/integrations.service';
 
 export const SUBSCRIPTION_AMOUNT_PAISE = 29900; // Exact ₹299.00
+export const SUBSCRIPTION_AMOUNT_INR_STR = '299.00';
+export const DEFAULT_INSTAMOJO_PAYMENT_PAGE_URL =
+  'https://shopgenai.mojo.page/shopgenai-subscription';
 export const DYNAMIC_QR_EXPIRY_SECONDS = 900; // 15 minutes
 
 @Injectable()
@@ -30,11 +33,86 @@ export class BillingService {
     @Optional() private readonly integrations?: IntegrationDiagnosticsService,
   ) {}
 
+  protected getRazorpayPublicKeyId(): string | null {
+    const keyId =
+      process.env.RAZORPAY_KEY_ID?.trim() ||
+      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() ||
+      '';
+    if (!keyId) return null;
+    if (keyId.startsWith('rzp_live_') && process.env.RAZORPAY_LIVE_MODE !== 'true') {
+      throw new ForbiddenException(
+        'Razorpay Live Mode keys (rzp_live_*) are disabled. Use Razorpay Test Mode keys (rzp_test_*).',
+      );
+    }
+    return keyId;
+  }
+
   protected createRazorpayClient(): Razorpay | null {
-    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+    const keyId = this.getRazorpayPublicKeyId();
     const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
     if (!keyId || !keySecret) return null;
     return new Razorpay({ key_id: keyId, key_secret: keySecret });
+  }
+
+  protected getInstamojoConfig() {
+    const apiKey = process.env.INSTAMOJO_API_KEY?.trim() || '';
+    const authToken = process.env.INSTAMOJO_AUTH_TOKEN?.trim() || '';
+    const privateSalt = process.env.INSTAMOJO_PRIVATE_SALT?.trim() || '';
+    const baseUrl = (
+      process.env.INSTAMOJO_BASE_URL?.trim() || 'https://www.instamojo.com/api/1.1'
+    ).replace(/\/$/, '');
+    const paymentPageUrl =
+      process.env.INSTAMOJO_PAYMENT_PAGE_URL?.trim() || DEFAULT_INSTAMOJO_PAYMENT_PAGE_URL;
+    const liveEnabled = process.env.INSTAMOJO_LIVE_ENABLED === 'true';
+    const mockMode =
+      process.env.INSTAMOJO_MOCK_MODE === 'true' && process.env.NODE_ENV !== 'production';
+    const isLiveEndpoint =
+      /instamojo\.com/i.test(baseUrl) && !/test\.instamojo\.com/i.test(baseUrl);
+    const hasCredentials = Boolean(apiKey && authToken);
+    const webhookConfigured = Boolean(privateSalt);
+    const readyForCheckout =
+      mockMode || (hasCredentials && (!isLiveEndpoint || liveEnabled));
+    const mode: 'MOCK_TEST' | 'LIVE' | 'SANDBOX' | 'LIVE_DISABLED_PENDING_APPROVAL' | 'UNCONFIGURED' =
+      mockMode
+        ? 'MOCK_TEST'
+        : !hasCredentials
+          ? 'UNCONFIGURED'
+          : isLiveEndpoint
+            ? liveEnabled
+              ? 'LIVE'
+              : 'LIVE_DISABLED_PENDING_APPROVAL'
+            : 'SANDBOX';
+
+    return {
+      apiKey,
+      authToken,
+      privateSalt,
+      baseUrl,
+      paymentPageUrl,
+      liveEnabled,
+      mockMode,
+      isLiveEndpoint,
+      hasCredentials,
+      webhookConfigured,
+      readyForCheckout,
+      mode,
+    };
+  }
+
+  private getWebOrigin(): string {
+    return (process.env.CORS_ORIGIN || 'http://localhost:3000').split(',')[0].trim().replace(/\/$/, '');
+  }
+
+  computeInstamojoMac(fields: Record<string, any>, privateSalt: string): string {
+    const keys = Object.keys(fields || {})
+      .filter((k) => k.toLowerCase() !== 'mac')
+      .sort((a, b) => {
+        const al = a.toLowerCase();
+        const bl = b.toLowerCase();
+        return al < bl ? -1 : al > bl ? 1 : 0;
+      });
+    const message = keys.map((k) => String(fields[k] ?? '')).join('|');
+    return crypto.createHmac('sha1', privateSalt).update(message, 'utf8').digest('hex');
   }
 
   async getPlan() {
@@ -75,7 +153,15 @@ export class BillingService {
   }
 
   async getSubscriptionStatus(user: RequestUser) {
-    const gatewayConfigured = Boolean(this.createRazorpayClient());
+    const publicKeyId = this.getRazorpayPublicKeyId();
+    const razorpayReady = Boolean(this.createRazorpayClient());
+    const instamojoCfg = this.getInstamojoConfig();
+    const gatewayConfigured = razorpayReady || instamojoCfg.readyForCheckout;
+    const razorpayMode = publicKeyId?.startsWith('rzp_test_')
+      ? 'TEST'
+      : publicKeyId?.startsWith('rzp_live_')
+        ? 'LIVE'
+        : 'UNCONFIGURED';
 
     if (user.globalRole === 'FOUNDER_SUPER_ADMIN') {
       return {
@@ -85,7 +171,13 @@ export class BillingService {
         trialDaysRemaining: null,
         payments: [],
         gatewayConfigured,
-        razorpayConfigured: gatewayConfigured,
+        razorpayConfigured: razorpayReady,
+        razorpayMode,
+        instamojoConfigured: instamojoCfg.readyForCheckout,
+        instamojoMode: instamojoCfg.mode,
+        instamojoLiveEnabled: instamojoCfg.liveEnabled,
+        instamojoMockMode: instamojoCfg.mockMode,
+        instamojoPaymentPageUrl: instamojoCfg.paymentPageUrl,
       };
     }
 
@@ -158,8 +250,17 @@ export class BillingService {
         activePendingOrder,
         payments,
         gatewayConfigured,
-        razorpayConfigured: gatewayConfigured,
-        razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+        razorpayConfigured: razorpayReady,
+        razorpayKeyId: publicKeyId,
+        razorpayMode,
+        instamojoConfigured: instamojoCfg.readyForCheckout,
+        instamojoCredentialsPresent: instamojoCfg.hasCredentials,
+        instamojoWebhookConfigured: instamojoCfg.webhookConfigured,
+        instamojoMode: instamojoCfg.mode,
+        instamojoLiveEnabled: instamojoCfg.liveEnabled,
+        instamojoMockMode: instamojoCfg.mockMode,
+        instamojoPaymentPageUrl: instamojoCfg.paymentPageUrl,
+        renewalMode: sub?.autoRenewEnabled ? 'AUTO_RENEW' : 'MANUAL_MONTHLY',
         taxIncluded: true,
         taxNote: '₹299/month INR (taxes included)',
       };
@@ -234,21 +335,28 @@ export class BillingService {
       },
     });
 
-    const qr = await razorpay.qrCode.create({
-      type: 'upi_qr',
-      name: 'ShopGen AI',
-      usage: 'single_use',
-      fixed_amount: true,
-      payment_amount: SUBSCRIPTION_AMOUNT_PAISE,
-      description: `ShopGen AI All Access ₹299 - ${internalOrderId}`,
-      close_by: closeByUnix,
-      notes: {
-        organizationId: user.organizationId,
-        subscriptionId: sub.id,
-        internalOrderId,
-        razorpayOrderId: rzpOrder.id,
-      },
-    });
+    let qr: { id: string; image_url: string } | null = null;
+    try {
+      const createdQr = await razorpay.qrCode.create({
+        type: 'upi_qr',
+        name: 'ShopGen AI',
+        usage: 'single_use',
+        fixed_amount: true,
+        payment_amount: SUBSCRIPTION_AMOUNT_PAISE,
+        description: `ShopGen AI All Access ₹299 - ${internalOrderId}`,
+        close_by: closeByUnix,
+        notes: {
+          organizationId: user.organizationId,
+          subscriptionId: sub.id,
+          internalOrderId,
+          razorpayOrderId: rzpOrder.id,
+        },
+      });
+      qr = { id: createdQr.id, image_url: createdQr.image_url };
+    } catch {
+      // Razorpay Test Mode accounts often disable QR Codes API; fall back cleanly to standard Razorpay Order Checkout
+      qr = null;
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.subscription.update({
@@ -270,11 +378,13 @@ export class BillingService {
           provider: 'RAZORPAY',
           internalOrderId,
           providerOrderId: rzpOrder.id,
-          qrCodeId: qr.id,
-          qrImageUrl: qr.image_url,
+          qrCodeId: qr?.id ?? null,
+          qrImageUrl: qr?.image_url ?? null,
           expiresAt,
           status: 'PENDING',
-          notes: `Single-use Dynamic UPI QR created (${qr.id}) for ₹299`,
+          notes: qr
+            ? `Single-use Dynamic UPI QR created (${qr.id}) for ₹299`
+            : `Razorpay Checkout Order created (${rzpOrder.id}) for ₹299`,
         },
       });
     });
@@ -289,7 +399,7 @@ export class BillingService {
       afterJson: {
         internalOrderId,
         razorpayOrderId: rzpOrder.id,
-        qrCodeId: qr.id,
+        qrCodeId: qr?.id ?? null,
         amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
         expiresAt,
       },
@@ -298,14 +408,14 @@ export class BillingService {
     return {
       orderId: internalOrderId,
       razorpayOrderId: rzpOrder.id,
-      qrCodeId: qr.id,
-      qrImageUrl: qr.image_url,
+      qrCodeId: qr?.id ?? null,
+      qrImageUrl: qr?.image_url ?? null,
       amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
       amountInr: 299,
       currency: 'INR',
       expiresAt,
       status: 'PENDING',
-      razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+      razorpayKeyId: this.getRazorpayPublicKeyId(),
       gatewayConfigured: true,
     };
   }
@@ -341,7 +451,12 @@ export class BillingService {
         status: 'CAPTURED',
         subscriptionStatus: SubscriptionStatus.ACTIVE,
         currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+        duplicate: true,
       };
+    }
+
+    if (payment.status === 'CAPTURED' && payment.providerPaymentId && payment.providerPaymentId !== rzpPayment.id) {
+      throw new ConflictException('Order has already been paid and activated');
     }
 
     if (rzpPayment.status !== 'captured') {
@@ -816,6 +931,17 @@ export class BillingService {
     });
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.payment.updateMany({
+        where: {
+          organizationId: user.organizationId!,
+          method: 'RAZORPAY_SUBSCRIPTION',
+          status: 'PENDING',
+        },
+        data: {
+          status: 'EXPIRED',
+          notes: 'Superseded by new recurring subscription authorization',
+        },
+      });
       await tx.subscription.update({
         where: { id: sub.id },
         data: {
@@ -861,7 +987,7 @@ export class BillingService {
       orderId: internalOrderId,
       razorpaySubscriptionId: rzpSub.id,
       razorpayPlanId: rzpPlanId,
-      razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+      razorpayKeyId: this.getRazorpayPublicKeyId(),
       amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
       amountInr: 299,
       currency: 'INR',
@@ -1095,6 +1221,547 @@ export class BillingService {
     });
 
     return { status: SubscriptionStatus.CANCELLED, cancelledAt: now };
+  }
+
+  async recordClientCheckoutEvent(
+    user: RequestUser,
+    dto: {
+      orderOrSubscriptionId: string;
+      outcome: 'FAILED' | 'CANCELLED';
+      reason?: string;
+      gatewayPaymentId?: string;
+    },
+  ) {
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+    const refId = (dto.orderOrSubscriptionId || '').trim();
+    if (!refId) {
+      throw new BadRequestException('orderOrSubscriptionId is required');
+    }
+    if (!['FAILED', 'CANCELLED'].includes(dto.outcome)) {
+      throw new BadRequestException('Invalid checkout outcome');
+    }
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        OR: [{ providerOrderId: refId }, { internalOrderId: refId }],
+      },
+    });
+    if (!payment) {
+      throw new NotFoundException('Payment order not found for this organization');
+    }
+
+    if (payment.status === 'CAPTURED') {
+      return {
+        status: 'CAPTURED',
+        unchanged: true,
+        message: 'Payment was already captured and verified on server.',
+      };
+    }
+
+    const nextStatus = dto.outcome === 'CANCELLED' ? 'CANCELLED' : 'FAILED';
+    const noteText =
+      dto.reason?.trim().slice(0, 240) ||
+      (dto.outcome === 'CANCELLED'
+        ? 'Customer closed Razorpay Checkout before completing payment'
+        : 'Payment failed in Razorpay Checkout');
+
+    await this.prisma.withTenantContext(user.organizationId, false, async (tx) => {
+      await tx.payment.updateMany({
+        where: { id: payment.id, status: { not: 'CAPTURED' } },
+        data: {
+          status: nextStatus,
+          notes: noteText,
+        },
+      });
+      if (dto.outcome === 'FAILED' && payment.subscriptionId) {
+        await tx.subscription.update({
+          where: { id: payment.subscriptionId },
+          data: {
+            lastFailureReason: noteText,
+            lastFailureAt: new Date(),
+          },
+        });
+      }
+    });
+
+    await this.auditService.log({
+      organizationId: user.organizationId,
+      actorId: user.id,
+      actorRole: user.tenantRole || user.globalRole,
+      action:
+        dto.outcome === 'CANCELLED'
+          ? 'CHECKOUT_CANCELLED_BY_USER'
+          : 'CHECKOUT_PAYMENT_FAILED',
+      entityType: 'Payment',
+      entityId: payment.id,
+      afterJson: {
+        orderOrSubscriptionId: refId,
+        outcome: nextStatus,
+        reason: noteText,
+        gatewayPaymentId: dto.gatewayPaymentId || null,
+      },
+    });
+
+    return {
+      status: nextStatus,
+      orderId: payment.internalOrderId || payment.providerOrderId,
+      canRetry: true,
+      message: noteText,
+    };
+  }
+
+  async createInstamojoPaymentRequest(user: RequestUser, consentGiven: boolean) {
+    if (user.globalRole === 'FOUNDER_SUPER_ADMIN') {
+      throw new BadRequestException('Founder Super Admin has permanent free access');
+    }
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+    if (!consentGiven) {
+      throw new BadRequestException(
+        'Explicit customer consent is required before initiating ₹299/month subscription payment',
+      );
+    }
+
+    const cfg = this.getInstamojoConfig();
+    if (!cfg.mockMode && !cfg.hasCredentials) {
+      throw new ServiceUnavailableException({
+        code: 'INSTAMOJO_NOT_CONFIGURED',
+        instamojoConfigured: false,
+        message:
+          'Instamojo API credentials (INSTAMOJO_API_KEY and INSTAMOJO_AUTH_TOKEN) are not configured on the server.',
+      });
+    }
+    if (!cfg.mockMode && cfg.isLiveEndpoint && !cfg.liveEnabled) {
+      throw new ForbiddenException(
+        'Instamojo live payments are disabled until production activation is approved (INSTAMOJO_LIVE_ENABLED=false).',
+      );
+    }
+
+    const [plan, sub, payer] = await Promise.all([
+      this.getPlan(),
+      this.prisma.subscription.findFirst({
+        where: { organizationId: user.organizationId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, fullName: true, phone: true },
+      }),
+    ]);
+    if (!sub) throw new NotFoundException('Subscription record not found');
+
+    const internalOrderId = `SG-IMOJO-${Date.now()}-${generateSecureToken(3).toUpperCase()}`;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + DYNAMIC_QR_EXPIRY_SECONDS * 1000);
+    const webOrigin = this.getWebOrigin();
+    const redirectUrl = `${webOrigin}/dashboard/subscription?gateway=instamojo&orderId=${encodeURIComponent(internalOrderId)}`;
+    const purpose = `ShopGen AI All Access (1 Month) - ${internalOrderId}`;
+
+    let paymentRequestId = '';
+    let checkoutUrl = '';
+
+    if (cfg.mockMode) {
+      paymentRequestId = `PR_MOCK_${generateSecureToken(8)}`;
+      checkoutUrl = `${webOrigin}/dashboard/subscription?gateway=instamojo&mockCheckout=1&orderId=${encodeURIComponent(internalOrderId)}&payment_request_id=${encodeURIComponent(paymentRequestId)}`;
+    } else {
+      const form = new URLSearchParams();
+      form.set('purpose', purpose);
+      form.set('amount', SUBSCRIPTION_AMOUNT_INR_STR);
+      form.set('buyer_name', (payer?.fullName || user.fullName || 'ShopGen AI Customer').slice(0, 75));
+      if (payer?.email || user.email) {
+        form.set('email', (payer?.email || user.email).trim());
+      }
+      const digitsPhone = (payer?.phone || '').replace(/\D/g, '');
+      if (digitsPhone.length >= 10) {
+        form.set('phone', digitsPhone.slice(-10));
+      }
+      form.set('redirect_url', redirectUrl);
+      form.set('send_email', 'False');
+      form.set('send_sms', 'False');
+      form.set('allow_repeated_payments', 'False');
+
+      const publicWebhookBase = process.env.PUBLIC_API_URL?.trim()?.replace(/\/$/, '');
+      if (publicWebhookBase && /^https:\/\//i.test(publicWebhookBase)) {
+        form.set('webhook', `${publicWebhookBase}/api/webhooks/instamojo`);
+      }
+
+      const res = await fetch(`${cfg.baseUrl}/payment-requests/`, {
+        method: 'POST',
+        headers: {
+          'X-Api-Key': cfg.apiKey,
+          'X-Auth-Token': cfg.authToken,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success || !data?.payment_request?.id || !data?.payment_request?.longurl) {
+        throw new BadRequestException(
+          typeof data?.message === 'string'
+            ? data.message
+            : 'Instamojo could not create payment request',
+        );
+      }
+      paymentRequestId = String(data.payment_request.id);
+      checkoutUrl = String(data.payment_request.longurl);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.updateMany({
+        where: {
+          organizationId: user.organizationId!,
+          provider: 'INSTAMOJO',
+          status: 'PENDING',
+        },
+        data: {
+          status: 'EXPIRED',
+          notes: 'Superseded by new Instamojo payment request',
+        },
+      });
+      await tx.subscription.update({
+        where: { id: sub.id },
+        data: {
+          autoRenewEnabled: false,
+          consentGiven: true,
+          consentAt: now,
+        },
+      });
+      await tx.payment.create({
+        data: {
+          organizationId: user.organizationId!,
+          subscriptionId: sub.id,
+          submittedByUserId: user.id,
+          amount: plan.priceInr,
+          currency: 'INR',
+          method: 'INSTAMOJO',
+          provider: 'INSTAMOJO',
+          internalOrderId,
+          providerOrderId: paymentRequestId,
+          expiresAt,
+          status: 'PENDING',
+          notes: `Instamojo 1-month subscription request (${paymentRequestId}) for ₹299`,
+        },
+      });
+    });
+
+    await this.auditService.log({
+      organizationId: user.organizationId,
+      actorId: user.id,
+      actorRole: user.tenantRole || user.globalRole,
+      action: 'INSTAMOJO_PAYMENT_REQUEST_CREATED',
+      entityType: 'Payment',
+      entityId: internalOrderId,
+      afterJson: {
+        internalOrderId,
+        paymentRequestId,
+        amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+        renewalMode: 'MANUAL_MONTHLY',
+        mockMode: cfg.mockMode,
+      },
+    });
+
+    return {
+      orderId: internalOrderId,
+      paymentRequestId,
+      checkoutUrl,
+      paymentPageUrl: cfg.paymentPageUrl,
+      amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+      amountInr: 299,
+      currency: 'INR',
+      expiresAt,
+      status: 'PENDING',
+      renewalMode: 'MANUAL_MONTHLY',
+      mockMode: cfg.mockMode,
+    };
+  }
+
+  async verifyInstamojoPayment(
+    user: RequestUser,
+    dto: {
+      paymentRequestId: string;
+      paymentId: string;
+      mockOutcome?: 'Credit' | 'Failed';
+      mockAmountInr?: number;
+    },
+  ) {
+    if (!user.organizationId) {
+      throw new ForbiddenException('Organization context required');
+    }
+    const prId = (dto.paymentRequestId || '').trim();
+    const payId = (dto.paymentId || '').trim();
+    if (!prId || !payId) {
+      throw new BadRequestException('paymentRequestId and paymentId are required');
+    }
+
+    const cfg = this.getInstamojoConfig();
+    if (!cfg.mockMode && !cfg.hasCredentials) {
+      throw new ServiceUnavailableException(
+        'Instamojo API credentials are not configured on the server.',
+      );
+    }
+    if (!cfg.mockMode && cfg.isLiveEndpoint && !cfg.liveEnabled) {
+      throw new ForbiddenException(
+        'Instamojo live payments are disabled until production activation is approved (INSTAMOJO_LIVE_ENABLED=false).',
+      );
+    }
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        organizationId: user.organizationId,
+        provider: 'INSTAMOJO',
+        providerOrderId: prId,
+      },
+    });
+    if (!payment) {
+      throw new NotFoundException('Instamojo payment request not found for this organization');
+    }
+
+    if (payment.status === 'CAPTURED' && payment.providerPaymentId === payId) {
+      const sub = payment.subscriptionId
+        ? await this.prisma.subscription.findUnique({ where: { id: payment.subscriptionId } })
+        : null;
+      return {
+        status: SubscriptionStatus.ACTIVE,
+        duplicate: true,
+        currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+        renewalMode: 'MANUAL_MONTHLY',
+        message: 'Payment already verified. Subscription is active.',
+      };
+    }
+
+    if (payment.status === 'CAPTURED' && payment.providerPaymentId && payment.providerPaymentId !== payId) {
+      throw new ConflictException('Order has already been paid and activated');
+    }
+
+    let remoteStatus = '';
+    let remoteAmountPaise = 0;
+    let remoteCurrency = 'INR';
+
+    if (cfg.mockMode) {
+      remoteStatus = dto.mockOutcome === 'Failed' ? 'Failed' : 'Credit';
+      const amtInr = dto.mockAmountInr !== undefined ? Number(dto.mockAmountInr) : 299;
+      remoteAmountPaise = Math.round(amtInr * 100);
+      remoteCurrency = 'INR';
+    } else {
+      const res = await fetch(
+        `${cfg.baseUrl}/payment-requests/${encodeURIComponent(prId)}/${encodeURIComponent(payId)}/`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Api-Key': cfg.apiKey,
+            'X-Auth-Token': cfg.authToken,
+          },
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+      const data: any = await res.json().catch(() => ({}));
+      const remoteReq = data?.payment_request;
+      const remotePay = remoteReq?.payment;
+      if (!res.ok || !data?.success || !remotePay) {
+        throw new BadRequestException('Unable to verify payment status with Instamojo gateway');
+      }
+      if (String(remoteReq.id) !== prId || String(remotePay.payment_id) !== payId) {
+        throw new BadRequestException('Instamojo payment request or payment ID mismatch');
+      }
+      remoteStatus = String(remotePay.status || '');
+      remoteAmountPaise = Math.round(Number(remotePay.amount) * 100);
+      remoteCurrency = String(remotePay.currency || 'INR');
+    }
+
+    if (remoteStatus !== 'Credit') {
+      const failReason = `Instamojo payment not credited (status: ${remoteStatus || 'Failed'})`;
+      await this.prisma.withTenantContext(user.organizationId, false, async (tx) => {
+        await tx.payment.updateMany({
+          where: { id: payment.id, status: { not: 'CAPTURED' } },
+          data: { status: 'FAILED', notes: failReason },
+        });
+        if (payment.subscriptionId) {
+          await tx.subscription.update({
+            where: { id: payment.subscriptionId },
+            data: { lastFailureReason: failReason, lastFailureAt: new Date() },
+          });
+        }
+      });
+      throw new BadRequestException(failReason);
+    }
+
+    const result = await this.activateVerifiedPayment(
+      payment,
+      {
+        id: payId,
+        amount: remoteAmountPaise,
+        currency: remoteCurrency,
+        status: 'captured',
+        order_id: prId,
+        notes: { organizationId: payment.organizationId },
+      },
+      cfg.mockMode ? 'INSTAMOJO_MOCK_VERIFICATION' : 'INSTAMOJO_SERVER_VERIFICATION',
+    );
+
+    if (payment.subscriptionId) {
+      await this.prisma.withTenantContext(user.organizationId, false, (tx) =>
+        tx.subscription.update({
+          where: { id: payment.subscriptionId! },
+          data: { autoRenewEnabled: false },
+        }),
+      );
+    }
+
+    return {
+      status: SubscriptionStatus.ACTIVE,
+      currentPeriodEnd: result.currentPeriodEnd,
+      receiptNumber: result.receiptNumber,
+      renewalMode: 'MANUAL_MONTHLY',
+      message: 'Instamojo payment verified! One month of ShopGen AI All Access is now active.',
+    };
+  }
+
+  async handleInstamojoWebhook(payload: Record<string, any>, rawBody?: string) {
+    const cfg = this.getInstamojoConfig();
+    if (!cfg.privateSalt) {
+      throw new BadRequestException('INSTAMOJO_PRIVATE_SALT not configured');
+    }
+    const providedMac = typeof payload?.mac === 'string' ? payload.mac.trim() : '';
+    if (!providedMac) {
+      throw new UnauthorizedException('Missing Instamojo webhook MAC signature');
+    }
+
+    const expectedMac = this.computeInstamojoMac(payload, cfg.privateSalt);
+    const a = Buffer.from(expectedMac.toLowerCase(), 'utf8');
+    const b = Buffer.from(providedMac.toLowerCase(), 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      await this.auditService.log({
+        actorRole: 'SYSTEM',
+        action: 'WEBHOOK_SIGNATURE_INVALID',
+        entityType: 'BillingWebhookEvent',
+        afterJson: { provider: 'INSTAMOJO' },
+      });
+      throw new UnauthorizedException('Invalid Instamojo webhook MAC signature');
+    }
+
+    const paymentId = String(payload.payment_id || '').trim();
+    const paymentRequestId = String(payload.payment_request_id || '').trim();
+    const status = String(payload.status || '').trim();
+    const purpose = String(payload.purpose || '');
+    const eventType = `instamojo.payment.${(status || 'unknown').toLowerCase()}`;
+    const eventKey = paymentId
+      ? `instamojo:${paymentId}:${status.toLowerCase()}`
+      : `instamojo:${sha256(rawBody || JSON.stringify(payload))}`;
+
+    const existingEvent = await this.prisma.billingWebhookEvent.findUnique({
+      where: { eventKey },
+    });
+    if (existingEvent && existingEvent.status === 'PROCESSED') {
+      return { received: true, duplicate: true, event: eventType };
+    }
+
+    const orderRefMatch = purpose.match(/\b(SG-IMOJO-[A-Z0-9-]+)\b/);
+    const lookupOr: Array<Record<string, any>> = [];
+    if (paymentRequestId) lookupOr.push({ providerOrderId: paymentRequestId });
+    if (orderRefMatch?.[1]) lookupOr.push({ internalOrderId: orderRefMatch[1] });
+
+    const payment =
+      lookupOr.length > 0
+        ? await this.prisma.withFounderContext((tx) =>
+            tx.payment.findFirst({
+              where: { provider: 'INSTAMOJO', OR: lookupOr },
+            }),
+          )
+        : null;
+
+    const resolvedOrgId = payment?.organizationId ?? null;
+
+    try {
+      if (payment) {
+        if (status === 'Credit') {
+          if (!paymentId) {
+            throw new BadRequestException('Missing payment_id in Instamojo Credit webhook');
+          }
+          const amountPaise = Math.round(Number(payload.amount) * 100);
+          await this.activateVerifiedPayment(
+            payment,
+            {
+              id: paymentId,
+              amount: amountPaise,
+              currency: String(payload.currency || 'INR'),
+              status: 'captured',
+              order_id: paymentRequestId || payment.providerOrderId,
+              notes: { organizationId: payment.organizationId },
+            },
+            'INSTAMOJO_WEBHOOK:Credit',
+            providedMac,
+          );
+          if (payment.subscriptionId) {
+            await this.prisma.withTenantContext(payment.organizationId, false, (tx) =>
+              tx.subscription.update({
+                where: { id: payment.subscriptionId! },
+                data: { autoRenewEnabled: false },
+              }),
+            );
+          }
+        } else {
+          const reason = `Instamojo payment failed (status: ${status || 'Failed'})`;
+          await this.prisma.withTenantContext(payment.organizationId, false, async (tx) => {
+            await tx.payment.updateMany({
+              where: { id: payment.id, status: { not: 'CAPTURED' } },
+              data: { status: 'FAILED', notes: reason },
+            });
+            if (payment.subscriptionId) {
+              await tx.subscription.update({
+                where: { id: payment.subscriptionId },
+                data: { lastFailureReason: reason, lastFailureAt: new Date() },
+              });
+            }
+            await tx.organization.update({
+              where: { id: payment.organizationId },
+              data: { subscriptionStatus: SubscriptionStatus.PAYMENT_FAILED },
+            });
+            await tx.notification.create({
+              data: {
+                organizationId: payment.organizationId,
+                type: 'PAYMENT_FAILED',
+                title: 'Instamojo Subscription Payment Failed',
+                message: `Your ₹299/month Instamojo payment attempt did not succeed (${status || 'Failed'}). Retry safely from Subscription & Billing.`,
+                actionUrl: '/dashboard/subscription',
+              },
+            });
+          });
+        }
+      }
+    } catch (err: any) {
+      await this.prisma.billingWebhookEvent.upsert({
+        where: { eventKey },
+        update: { status: 'REJECTED', errorMessage: err?.message || 'Instamojo webhook rejected' },
+        create: {
+          eventKey,
+          eventType,
+          paymentId: payment?.id ?? null,
+          organizationId: resolvedOrgId,
+          status: 'REJECTED',
+          errorMessage: err?.message || 'Instamojo webhook rejected',
+        },
+      });
+      throw err;
+    }
+
+    await this.prisma.billingWebhookEvent.upsert({
+      where: { eventKey },
+      update: { status: 'PROCESSED', errorMessage: null },
+      create: {
+        eventKey,
+        eventType,
+        paymentId: payment?.id ?? null,
+        organizationId: resolvedOrgId,
+        status: 'PROCESSED',
+      },
+    });
+
+    return { received: true, duplicate: false, event: eventType };
   }
 
   async handleRazorpayWebhook(

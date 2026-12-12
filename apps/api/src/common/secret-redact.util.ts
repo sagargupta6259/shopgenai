@@ -10,7 +10,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /EAAG?[A-Za-z0-9]{20,}/g,
 ];
 
-const SENSITIVE_FIELD_RE = /(password|token|secret|otp|authorization|apiKey|signature|cookie)/i;
+const SENSITIVE_FIELD_RE = /(password|token|secret|otp|authorization|apiKey|signature|cookie|salt)/i;
 
 export function redactSensitiveText(input: unknown, maxLen = 300): string {
   let out = String(input ?? '');

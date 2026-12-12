@@ -13,6 +13,18 @@ services:
         value: "4000"
       - key: CORS_ORIGIN
         value: https://shopgenai.sg6259151.workers.dev,https://web-omega-gules-86.vercel.app
+      - key: PUBLIC_API_URL
+        value: https://shopgen-ai-api.onrender.com
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: INSTAMOJO_BASE_URL
+        value: https://www.instamojo.com/api/1.1
+      - key: INSTAMOJO_PAYMENT_PAGE_URL
+        value: https://shopgenai.mojo.page/shopgenai-subscription
+      - key: INSTAMOJO_LIVE_ENABLED
+        value: "false"
+      - key: INSTAMOJO_MOCK_MODE
+        value: "false"
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET

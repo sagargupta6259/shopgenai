@@ -1,6 +1,30 @@
+import fs from 'fs';
+import path from 'path';
 import type { NextConfig } from 'next';
 
+function readRootPublicRazorpayKey(): string {
+  if (process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID) {
+    return process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+  }
+  try {
+    const rootEnvPath = path.resolve(process.cwd(), '../../.env');
+    if (fs.existsSync(rootEnvPath)) {
+      const content = fs.readFileSync(rootEnvPath, 'utf8');
+      const m =
+        content.match(/^NEXT_PUBLIC_RAZORPAY_KEY_ID\s*=\s*"?([^"\r\n]*)"?/m) ||
+        content.match(/^RAZORPAY_KEY_ID\s*=\s*"?(rzp_test_[^"\r\n]*)"?/m);
+      if (m?.[1]?.trim()) return m[1].trim();
+    }
+  } catch {
+    // ignore fs read errors in edge/worker runtime
+  }
+  return '';
+}
+
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_RAZORPAY_KEY_ID: readRootPublicRazorpayKey(),
+  },
   images: {
     unoptimized: true,
   },

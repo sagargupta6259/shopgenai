@@ -140,6 +140,23 @@ export class BillingController {
     return this.billingService.cancelSubscription(user, reason);
   }
 
+  @Post('billing/checkout-event')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  @HttpCode(200)
+  recordCheckoutEvent(
+    @CurrentUser() user: RequestUser,
+    @Body()
+    body: {
+      orderOrSubscriptionId: string;
+      outcome: 'FAILED' | 'CANCELLED';
+      reason?: string;
+      gatewayPaymentId?: string;
+    },
+  ) {
+    return this.billingService.recordClientCheckoutEvent(user, body);
+  }
+
   @Post('webhooks/razorpay')
   @HttpCode(200)
   razorpayWebhook(
@@ -149,5 +166,42 @@ export class BillingController {
   ) {
     const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body);
     return this.billingService.handleRazorpayWebhook(rawBody, signature, eventId);
+  }
+
+  @Post('billing/instamojo/payment-request')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  createInstamojoPaymentRequest(
+    @CurrentUser() user: RequestUser,
+    @Body('consentGiven') consentGiven: boolean,
+  ) {
+    return this.billingService.createInstamojoPaymentRequest(user, Boolean(consentGiven));
+  }
+
+  @Post('billing/instamojo/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(TenantRole.BUSINESS_OWNER)
+  @HttpCode(200)
+  verifyInstamojoPayment(
+    @CurrentUser() user: RequestUser,
+    @Body()
+    body: {
+      paymentRequestId: string;
+      paymentId: string;
+      mockOutcome?: 'Credit' | 'Failed';
+      mockAmountInr?: number;
+    },
+  ) {
+    return this.billingService.verifyInstamojoPayment(user, body);
+  }
+
+  @Post('webhooks/instamojo')
+  @HttpCode(200)
+  instamojoWebhook(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Body() body: Record<string, any>,
+  ) {
+    const rawBody = req.rawBody ? req.rawBody.toString('utf8') : undefined;
+    return this.billingService.handleInstamojoWebhook(body || {}, rawBody);
   }
 }
