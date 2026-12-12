@@ -15,6 +15,10 @@ services:
         value: https://shopgenai.sg6259151.workers.dev,https://web-omega-gules-86.vercel.app
       - key: PUBLIC_API_URL
         value: https://shopgen-ai-api.onrender.com
+      - key: AI_SERVICE_URL
+        value: https://shopgen-ai-ai-service.onrender.com
+      - key: AI_LLM_TIMEOUT_MS
+        value: "25000"
       - key: COOKIE_SECURE
         value: "true"
       - key: INSTAMOJO_BASE_URL
