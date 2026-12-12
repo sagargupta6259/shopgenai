@@ -67,6 +67,7 @@ services:
   - type: redis
     name: shopgen-ai-redis
     plan: free
+    maxmemoryPolicy: noeviction
     ipAllowList: []
 
 databases:
