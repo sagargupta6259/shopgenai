@@ -227,7 +227,7 @@ export default function DashboardOverviewPage() {
                   <div className="text-xs font-bold truncate">{hi ? qa.titleHi : qa.titleEn}</div>
                   <div
                     className={`text-[10px] truncate ${
-                      qa.accent.includes('text-white') ? 'text-emerald-100' : 'text-slate-500'
+                      qa.accent.includes('text-white') ? 'text-[#101B2B]/85 font-medium' : 'text-slate-500'
                     }`}
                   >
                     {hi ? qa.subtitleHi : qa.subtitleEn}
