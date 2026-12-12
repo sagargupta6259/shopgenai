@@ -355,19 +355,33 @@ export class AuthService {
       afterJson: { emailSent: Boolean(emailDelivery.sent) },
     });
 
-    if (!emailDelivery.sent && !emailDelivery.suppressed && this.isEmailFallbackAllowed()) {
-      await this.verifyEmail({
-        token: rawToken,
-        businessName: latest?.businessName || undefined,
+    if (
+      !emailDelivery.sent &&
+      !emailDelivery.suppressed &&
+      user.globalRole === GlobalRole.USER &&
+      user.status !== UserStatus.SUSPENDED &&
+      this.isEmailFallbackAllowed()
+    ) {
+      const sentOtpCount = await this.prisma.emailDeliveryLog.count({
+        where: {
+          userId: user.id,
+          status: { in: ['SENT', 'DELIVERED'] },
+        },
       });
-      return {
-        message:
-          'Email delivery is temporarily unavailable, so your account and 10-day free trial have been activated automatically. You can sign in now.',
-        emailSent: false,
-        autoVerified: true,
-        resendCooldownSeconds: 60,
-        otpExpiresInSeconds: 300,
-      };
+      if (sentOtpCount === 0) {
+        await this.verifyEmail({
+          token: rawToken,
+          businessName: latest?.businessName || undefined,
+        });
+        return {
+          message:
+            'Email delivery is temporarily unavailable, so your account and 10-day free trial have been activated automatically. You can sign in now.',
+          emailSent: false,
+          autoVerified: true,
+          resendCooldownSeconds: 60,
+          otpExpiresInSeconds: 300,
+        };
+      }
     }
 
     return {
